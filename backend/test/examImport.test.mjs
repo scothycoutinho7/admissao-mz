@@ -129,3 +129,10 @@ test("sinaliza uma questão extra completa e não descarta nem inventa opções"
     assert.match(reader.inspectExam({ text: text.replace("E. Outra unidade", "") },
         { text: "" }).error, /Alternativas incompletas/);
 });
+
+test("uma primeira pergunta curta não desaparece na série 41–80", () => {
+    const text = "41. A luz é uma...\nA. Onda mecânica B. Onda electromagnética\n" +
+        "C. Onda longitudinal D. Onda sonora E. Onda gravitacional\n" + question(42);
+    assert.deepEqual(reader.extractQuestions(text).map(q => q.question_number), [41, 42]);
+    assert.equal(reader.inspectExam({ text, totalQuestions: 2 }).needsOcr, false);
+});

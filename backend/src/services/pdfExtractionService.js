@@ -626,7 +626,13 @@ class PdfExtractionService {
                     section.questions.length === 0 &&
                     number >= 1 &&
                     number <= 120 &&
-                    (statement.length >= 15 || statement === "");
+                    (statement.length >= 15 || statement === "" ||
+                        // Uma pergunta curta pode abrir a série 41–80.
+                        // Exigir a opção A na linha seguinte distingue-a
+                        // dos números de tabelas e índices de fórmulas.
+                        (statement.length >= 5 && /^A\s*[.):]/i.test(
+                            (queue.find(raw => raw.trim()) || "").trim()
+                        )));
 
                 if (!sequential && !restart && !firstOfDocument) {
 

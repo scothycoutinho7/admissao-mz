@@ -148,6 +148,28 @@ export const detectAlternativeGroups = (items, viewport, Util) => {
     const groups = [];
 
 
+    // Se o PDF conservar a ordem de leitura, uma questão pode ter A/B/C
+    // na coluna esquerda e D/E na direita. Nesse caso ordenar por Y
+    // intercalaria as duas colunas. Só usar a ordem em que os objectos
+    // aparecem quando o enunciado numerado e as cinco letras são explícitos.
+    const parts = items.filter(item => item.str?.trim());
+    for (let i = 0; i + 5 < parts.length; i++) {
+        if (!/^\s*\d{1,3}[.)]\s+\S/.test(parts[i].str)) continue;
+        const options = parts.slice(i + 1, i + 6);
+        if (!options.every((item, j) =>
+            item.str.trim().match(/^([A-E])[.)]\s+\S/)?.[1] === LETTERS[j])) continue;
+        const anchor = pdfItemPoint(parts[i], viewport, Util);
+        const group = options.map((item, j) => ({
+            letter: LETTERS[j], ...pdfItemPoint(item, viewport, Util)
+        }));
+        if (group.some(point => point.baselineY <= anchor.baselineY)) continue;
+        if (group.some((point, j) => group.slice(0, j).some(other =>
+            Math.abs(other.x - point.x) < 3 && Math.abs(other.baselineY - point.baselineY) < 3
+        ))) continue;
+        groups.push(group);
+        columnGroups.add(group);
+    }
+
     // ---- 1) Alternativas em coluna ---------------------------------
     // As letras de uma coluna começam todas no mesmo x. Provas em duas
     // colunas (ISCISA) intercalam as linhas da esquerda e da direita, por
