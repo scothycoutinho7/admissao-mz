@@ -87,3 +87,45 @@ test("avisa sobre saltos no texto e bloqueia falhas de numeração após OCR", (
     assert.match(reader.inspectExam({ text }).warning, /saltos/);
     assert.match(reader.inspectExam({ text }, { text: "" }).error, /Numeração incompleta/);
 });
+
+test("mantém as quantidades, as iniciais de nomes e as alternativas partidas", () => {
+    const text = [
+        "12. Identifique a duração do acontecimento.",
+        "A. Dois anos", "B. Um período de", "12 meses consecutivos",
+        "C. No território de", "Togo e dos Camarões.", "D. Outra resposta",
+        "13", "Os 14 Pontos foram apresentados em que ano?",
+        "A. D. Livingstone B. Outro C. Nenhum D. Todos",
+        "14 A", "Revolução Gloriosa ocorreu em que século?",
+        "A. Um", "B. Dois", "C. Três", "D. Quatro"
+    ].join("\n");
+    const qs = reader.extractQuestions(text);
+    assert.deepEqual(qs.map(q => q.question_number), [12, 13, 14]);
+    assert.equal(qs[0].options[1].option_text, "Um período de 12 meses consecutivos");
+    assert.equal(qs[0].options[2].option_text, "No território de Togo e dos Camarões.");
+    assert.match(qs[1].statement, /^Os 14 Pontos/);
+    assert.equal(qs[1].options[0].option_text, "D. Livingstone");
+    assert.match(qs[2].statement, /^A Revolução/);
+});
+
+test("lê o número alinhado com a opção A e não interpreta a conjunção como opção", () => {
+    const text = [
+        question(1),
+        "A História relaciona-se com a Geografia",
+        "e:", "2 A. outras disciplinas", "B. a literatura", "C. a filosofia", "D. a sociologia"
+    ].join("\n");
+    const qs = reader.extractQuestions(text);
+    assert.equal(qs[1].statement, "A História relaciona-se com a Geografia e:");
+    assert.deepEqual(qs[1].options.map(o => o.option_letter), ["A", "B", "C", "D"]);
+});
+
+test("sinaliza uma questão extra completa e não descarta nem inventa opções", () => {
+    const text = [question(1), question(2), question(3)].join("\n");
+    const cover = { text, totalQuestions: 2, head: "Alternativas por questão: 5" };
+    assert.match(reader.inspectExam(cover).warning, /capa indica 2/);
+    assert.ok(reader.inspectExam({ ...cover, text: text.replace("C. Volt", "") }).error);
+    assert.ok(reader.inspectExam({ ...cover, totalQuestions: 4 }).error);
+    const irregular = { text: question(1).replace("D. Ampere", "") };
+    assert.match(reader.inspectExam(irregular).warning, /letras das opções/);
+    assert.match(reader.inspectExam({ text: text.replace("E. Outra unidade", "") },
+        { text: "" }).error, /Alternativas incompletas/);
+});

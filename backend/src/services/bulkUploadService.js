@@ -53,9 +53,8 @@ const createSearchablePdf = async (file) => {
     const sourceDir = path.dirname(file.path);
     const outputDir = path.join(sourceDir, "ocr");
 
-    await fs.promises.mkdir(outputDir, { recursive: true });
-
     try {
+        await fs.promises.mkdir(outputDir, { recursive: true });
         await execFileAsync(
             getOcrPython(),
             [scriptPath, sourceDir, outputDir, file.filename],
@@ -70,7 +69,11 @@ const createSearchablePdf = async (file) => {
             code: error.code, syscall: error.syscall, signal: error.signal,
             detail: (error.stderr || error.stdout || error.message || "").slice(-1000)
         });
-        if (error.code === "EACCES" || error.code === "EPERM") {
+        if (error.killed) {
+            throw new Error("O OCR excedeu o tempo limite de cinco minutos.", { cause: error });
+        }
+        if (error.syscall?.startsWith("spawn") &&
+            (error.code === "EACCES" || error.code === "EPERM")) {
             throw new Error(
                 `OCR (${error.code}): o servidor recusou a execução do Python. ` +
                 "Verifique OCR_PYTHON e as permissões da conta do serviço."
@@ -80,9 +83,6 @@ const createSearchablePdf = async (file) => {
             throw new Error(
                 "OCR (ENOENT): Python não encontrado. Verifique OCR_PYTHON."
             );
-        }
-        if (error.killed) {
-            throw new Error("O OCR excedeu o tempo limite de cinco minutos.");
         }
         throw new Error(
             "Falha no OCR. Consulte os registos do servidor e verifique " +
@@ -194,11 +194,11 @@ export const listBatches = () =>
 // Fallback: o nome do ficheiro ("Fisica_2017.pdf").
 // -------------------------------------------------
 
-const readCover = async (filePath) => {
+const readCover = async (filePath, scanned) => {
 
-    let text;
+    let text, pages;
     try {
-        ({ text } = await PdfExtractionService.readPdf(filePath));
+        ({ text, pages } = scanned ?? await PdfExtractionService.readPdf(filePath));
     } catch (error) {
         console.error("[bulk-upload] Falha na leitura directa do PDF", {
             code: error.code, detail: error.message
@@ -271,6 +271,7 @@ const readCover = async (filePath) => {
 
     return {
         text,
+        pages,
         head,
         subjectText,
         totalQuestions,
@@ -415,6 +416,15 @@ const checkCoverYear = (cover, fileYear) => {
     }
 };
 
+// Uma só digitalização pesada de cada vez, mesmo com lotes simultâneos.
+let photoQueue = Promise.resolve();
+
+const readPhoto = (filePath) => {
+    const task = photoQueue.then(() => PdfExtractionService.readPhoto(filePath));
+    photoQueue = task.then(() => undefined, () => undefined);
+    return task;
+};
+
 const processExamFile = async (file, item, subjectMap) => {
     let sourceFile = file;
     const originalCover = await readCover(file.path);
@@ -453,20 +463,33 @@ const processExamFile = async (file, item, subjectMap) => {
             }
         }
 
-        let searchablePath;
-        try {
-            searchablePath = await createSearchablePdf(file);
-        } catch (error) {
-            throw new Error(
-                `Questões detectadas antes do OCR: ${reading.count}. ${error.message}`
-            );
+        // Reutilizar o OCR configurado, quando disponível. Se o servidor
+        // recusar a execução ou faltar o programa, usar o leitor local.
+        let searchablePath, pythonError;
+        if (process.env.OCR_ENGINE !== "node") {
+            try {
+                searchablePath = await createSearchablePdf(file);
+            } catch (error) {
+                // Não iniciar uma segunda leitura longa após um timeout.
+                if (error.cause?.killed) throw error;
+                pythonError = error;
+            }
         }
-        sourceFile = {
-            ...file,
-            path: searchablePath,
-            filename: path.basename(searchablePath)
-        };
-        cover = await readCover(searchablePath);
+        if (searchablePath) {
+            sourceFile = { ...file, path: searchablePath, filename: path.basename(searchablePath) };
+            cover = await readCover(searchablePath);
+        } else {
+            try {
+                const scanned = await readPhoto(file.path);
+                cover = await readCover(file.path, scanned);
+            } catch (error) {
+                console.error("[bulk-upload] OCR local", error.message);
+                throw new Error(
+                    (pythonError ? pythonError.message + " " : "") +
+                    "O leitor local falhou. Confira a digitalização e as dependências de OCR no servidor."
+                );
+            }
+        }
         checkCoverYear(cover, fallback.year);
         reading = PdfExtractionService.inspectExam(cover, originalCover);
     }
@@ -585,7 +608,7 @@ const processExamFile = async (file, item, subjectMap) => {
     try {
 
         total = await ExamExtractionService.runExtraction(
-            job, exam, document
+            job, exam, document, cover
         );
 
         await job.update({
@@ -623,7 +646,12 @@ const processExamFile = async (file, item, subjectMap) => {
 
     item.questions = total;
     item.status = "done";
-    if (reading.warning) item.message = reading.warning;
+    const messages = [];
+    if (cover !== originalCover) {
+        messages.push("Leitura por OCR. Confira a transcrição e as alternativas antes de aprovar.");
+    }
+    if (reading.warning) messages.push(reading.warning);
+    if (messages.length) item.message = messages.join(" ");
 
     // Extraído agora: nada aprovado ainda (a aprovação
     // é manual e exige tópico por questão).

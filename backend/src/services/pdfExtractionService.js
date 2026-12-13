@@ -72,6 +72,26 @@ class PdfExtractionService {
         );
     }
 
+    async readPhoto(filePath) {
+        const worker = new Worker(new URL("../workers/photoOcrWorker.js", import.meta.url), {
+            workerData: { filePath }, execArgv: []
+        });
+        let timer;
+        try {
+            return await new Promise((resolve, reject) => {
+                timer = setTimeout(() => reject(new Error("Tempo limite do OCR local.")), 300_000);
+                worker.once("message", result =>
+                    result.error ? reject(new Error(result.error)) : resolve(result));
+                worker.once("error", reject);
+                worker.once("exit", code =>
+                    reject(new Error(`O leitor local terminou sem resultado (${code}).`)));
+            });
+        } finally {
+            clearTimeout(timer);
+            await worker.terminate();
+        }
+    }
+
     // PDF compilations longas podem bloquear o event loop por
     // dezenas de segundos. Lê-as num worker para o painel
     // continuar a responder aos pedidos de progresso.
@@ -230,7 +250,14 @@ class PdfExtractionService {
         // emendadas -> [{letter, text}, ...] ou null
         const splitInline = (line) => {
 
-            const matches = [...line.matchAll(inlineMarkers)];
+            // Em "A. D. Livingstone B. ... C. ... D. ..." o
+            // primeiro D. é uma inicial do nome, não uma alternativa.
+            const matches = [...line.matchAll(inlineMarkers)].filter((m, i, all) => {
+                if (!i || line.slice(all[i - 1].index + all[i - 1][0].length, m.index).trim()) {
+                    return true;
+                }
+                return !all.slice(i + 1).some(other => other[1] === m[1]);
+            });
             // Em "E. d) e (c)", o d) refere-se ao enunciado. Pode vir
             // imediatamente após outra alternativa ou numa linha própria.
             const last = matches.at(-1);
@@ -348,6 +375,12 @@ class PdfExtractionService {
                     digitAt > 0 &&
                     (sequential || restart)
                 ) {
+                    // "13" e depois "Os 14 Pontos..." é uma só
+                    // pergunta quando ainda não há alternativas.
+                    if ((current && !current.options.length && !optionStart.test(line)) ||
+                        questionPunct.test(line) || questionPlain.test(line)) {
+                        continue;
+                    }
                     // Em "A. 1 Coulomb." e "B. 2 Faraday.", o número
                     // inicia a resposta. Protege também opções em linha
                     // sem impedir "E. Haeckel. 2 Em que ...".
@@ -424,6 +457,18 @@ class PdfExtractionService {
                     lastWasOption = false;
                     continue;
                 }
+            }
+
+            // Numa grelha, o número pode ficar alinhado com a primeira
+            // alternativa, uma linha abaixo do enunciado já identificado.
+            const aligned = line.match(/^(\d{1,3})\s+(A[.)]\s*.+)$/);
+            if (aligned && current?.question_number === Number(aligned[1]) &&
+                !current.options.length && current.statement.length >= 5) {
+                line = aligned[2];
+            }
+            if (line === "e:" && current && !current.options.length) {
+                current.statement += " e:";
+                continue;
             }
 
             let match = null;
@@ -520,6 +565,18 @@ class PdfExtractionService {
                 const tablePairLine =
                     /^\d{1,2}\s*[-–]\s*[A-E]$/i.test(line);
 
+                // "44 A" seguido de "Revolução Gloriosa..." é um
+                // enunciado partido entre linhas, não um gabarito.
+                if (/^\d+\s+[Aa]$/.test(line) && number === lastNumber + 1 &&
+                    current?.options.length >= 2) {
+                    const nextIndex = queue.findIndex(raw => raw.trim());
+                    const next = queue[nextIndex]?.trim();
+                    if (next && /^[A-Za-zÀ-ÿ]/.test(next) && !optionStart.test(next) &&
+                        !pageFooter.test(next) && next.length >= 12) {
+                        statement += " " + next;
+                        queue.splice(0, nextIndex + 1);
+                    }
+                }
                 if (bareAnswer.test(statement) && !tablePairLine) {
                     current = null;
                     lastNumber = number;
@@ -573,9 +630,17 @@ class PdfExtractionService {
 
                 if (!sequential && !restart && !firstOfDocument) {
 
-                    // Número fora de sequência que
-                    // não é reinício: linha qualquer
-                    // (paginação, cabeçalhos, ...).
+                    // Não perder uma quantidade ou referência partida
+                    // entre linhas ("durante mais de" / "12 meses...").
+                    if (current) {
+                        const last = current.options.at(-1);
+                        const target = last || current;
+                        const field = last ? "option_text" : "statement";
+                        if (/^\d+\s+[a-zà-ÿ]/.test(line) || /\bp[áa]g\.$/i.test(target[field])) {
+                            target[field] += " " + line;
+                            lastWasOption = false;
+                        }
+                    }
                     continue;
 
                 }
@@ -626,9 +691,15 @@ class PdfExtractionService {
             // D/E deixavam de pertencer à questão.
             // ---------------------------------------
 
+            const nextOption = lastWasOption
+                ? queue.find(raw => raw.trim())?.trim().match(/^([DE])[.):]/i)?.[1].toUpperCase()
+                : null;
             if (
                 lastWasOption &&
                 current.options.length >= 3 &&
+                // Uma continuação de C. pode começar em maiúscula.
+                // Se a próxima linha for D., ainda é a mesma pergunta.
+                !(current.options.length < 5 && nextOption === "ABCDE"[current.options.length]) &&
                 /^[A-ZÁÉÍÓÚÂÊÔÃÕ]/.test(line) &&
                 line.length >= 20 &&
                 !isInstruction(line) &&
@@ -881,15 +952,24 @@ class PdfExtractionService {
         if (numbers.size !== count || [...skipped].some(n => numbers.has(n))) {
             return { count, error: "Numeração ambígua no PDF. Reveja as questões." };
         }
-        if (total && count !== total && count + skipped.size !== total) {
+        // Há capas antigas que indicam uma pergunta a menos. Só
+        // admitir a extra em revisão se a sequência e TODAS as opções
+        // estiverem presentes. Nunca ignorar uma questão em falta.
+        const extra = total && count === total + 1 && !skipped.size && options &&
+            questions.every((q, i) => q.question_number === i + 1 &&
+                q.options.length === options && q.options.every((o, j) =>
+                    o.option_letter === "ABCDE"[j]));
+        if (total && count !== total && count + skipped.size !== total && !extra) {
             return {
                 count,
                 error: `Foram lidas ${count} questões. A capa indica ${total} e há ${skipped.size} ` +
                     "instruções para saltar perguntas. Confira o PDF."
             };
         }
+        const expectedOptions = options || (original !== cover
+            ? Math.max(...questions.map(q => q.options.length)) : 0);
         const incomplete = questions.find(q =>
-            q.options.length < 2 || (options && q.options.length !== options) ||
+            q.options.length < 2 || (expectedOptions && q.options.length !== expectedOptions) ||
             q.options.some(o => !o.option_text?.trim())
         );
         if (incomplete) {
@@ -905,10 +985,16 @@ class PdfExtractionService {
         if (gap && original !== cover) {
             return { count, error: "Numeração incompleta após o OCR. Confira a digitalização." };
         }
-        return {
-            count, needsOcr: false,
-            warning: gap ? "Numeração com saltos. Confira o enunciado e o gabarito." : null
-        };
+        const warnings = [];
+        if (gap) warnings.push("Numeração com saltos. Confira o enunciado e o gabarito.");
+        if (extra) {
+            warnings.push(`A capa indica ${total}, mas há ${count} questões completas. Confira o gabarito.`);
+        }
+        const irregular = questions.find(q => q.options.some((o, i) => o.option_letter !== "ABCDE"[i]));
+        if (irregular) {
+            warnings.push(`Confira as letras das opções na questão ${irregular.question_number}.`);
+        }
+        return { count, needsOcr: false, warning: warnings.join(" ") || null };
     }
 
 

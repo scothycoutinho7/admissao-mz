@@ -148,11 +148,12 @@ class ExamExtractionService {
     // RUN EXTRACTION (em segundo plano)
     // ==================================================
 
-    async runExtraction(job, exam, document) {
+    async runExtraction(job, exam, document, verifiedPdf) {
 
-        const { text, pages } =
-            await PdfExtractionService
-                .readPdf(document.file_path);
+        // O OCR local conserva o original em imagem. Usar exactamente o
+        // texto validado no lote, sem tentar reler a imagem como texto.
+        const { text, pages } = verifiedPdf ??
+            await PdfExtractionService.readPdf(document.file_path);
 
 
         const questions =
