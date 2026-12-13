@@ -1,13 +1,10 @@
+import { uploadRoot } from "../services/examFiles.js";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
 
 
-const uploadPath =
-    path.resolve(
-        "src/uploads/exams"
-    );
-
+const uploadPath = path.join(uploadRoot, "exams");
 
 if (!fs.existsSync(uploadPath)) {
 

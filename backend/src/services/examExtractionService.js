@@ -4,6 +4,9 @@ import sequelize
 import {Exam,ExamDocument,ExamExtractionJob,ExamQuestion,ExtractedQuestion,ExtractedQuestionOption,Topic
 } from "../models/index.js";
 
+import { locateDocument } from "./examFiles.js";
+import { readStoredExam } from "./examPdfReader.js";
+import { missingQuestions } from "./examRecovery.js";
 import PdfExtractionService from "./pdfExtractionService.js";
 import {
     readBrochure,
@@ -37,7 +40,8 @@ class ExamExtractionService {
             throw new Error(
                 "Documento do exame não encontrado"
             );
-        }        // ==============================================
+        }
+        // ==============================================
         // SÓ O ENUNCIADO PODE SER EXTRAÍDO
         // ==============================================
 
@@ -74,6 +78,10 @@ class ExamExtractionService {
         }
 
 
+        if (!locateDocument(document)) {
+            throw new Error("PDF em falta. Reponha o enunciado original em Documentos de exames.");
+        }
+
         const job = await ExamExtractionJob.create({
                 exam_document_id: document.id,
                 status:"processing",
@@ -93,9 +101,7 @@ class ExamExtractionService {
         });
 
 
-        await exam.update({
-            status: "processing"
-        });
+        // A leitura não altera o estado nem a cotação da prova em curso.
 
 
         // ==============================================
@@ -124,9 +130,11 @@ class ExamExtractionService {
                         status: "failed"
                     });
 
-                    await exam.update({
-                        status: "draft"
-                    });
+                    if (exam.status === "processing") {
+                        await Exam.update({ status: "draft" }, {
+                            where: { id: exam.id, status: "processing" }
+                        });
+                    }
 
                 } catch (secondaryError) {
 
@@ -148,11 +156,12 @@ class ExamExtractionService {
     // RUN EXTRACTION (em segundo plano)
     // ==================================================
 
-    async runExtraction(job, exam, document) {
+    async runExtraction(job, exam, document, verifiedPdf) {
 
-        const { text, pages } =
-            await PdfExtractionService
-                .readPdf(document.file_path);
+        // O OCR local conserva o original em imagem. Usar exactamente o
+        // texto validado no lote, sem tentar reler a imagem como texto.
+        const { text, pages, totalQuestions } = verifiedPdf ??
+            await readStoredExam(locateDocument(document), exam.year);
 
 
         const questions =
@@ -195,85 +204,11 @@ class ExamExtractionService {
 
 
         // ==============================================
-        // LIMPAR EXTRAÇÕES ANTERIORES DO EXAME
-        // (evita duplicados ao refazer a extração)
-        // ==============================================
-
-        const previous =
-            await ExtractedQuestion.findAll({
-                where: {
-                    exam_id: exam.id
-                },
-                attributes: ["id"]
-            });
-
-
-        if (previous.length > 0) {
-
-            await ExtractedQuestionOption.destroy({
-                where: {
-                    extracted_question_id:
-                        previous.map(item => item.id)
-                }
-            });
-
-
-            await ExtractedQuestion.destroy({
-                where: {
-                    exam_id: exam.id
-                }
-            });
-
-        }
-
-
-        await this.saveExtractedQuestions(
-            job.id,
-            exam.id,
-            questions
-        );
-
-
-        await document.update({
-            status: "processed",
-            pages: pages
-        });
-
-
-        await job.update({
-            total_pages: pages,
-            processed_pages: pages
-        });
-
-
-        // O exame continua "processing" até todas as
-        // questões serem revistas (o approve passa a
-        // "review" quando não resta nenhuma pendente).
-        //
-        // Excepção: se o exame já tem questões aprovadas
-        // (por exemplo vindas de uma importação anterior),
-        // não pode ficar preso em "processing" só porque a
-        // nova extração deixou pendentes. Sem isto, o exame
-        // nunca aparecia na revisão nem era publicado.
-        const approved =
-            await ExamQuestion.count({
-                where: { exam_id: exam.id }
-            });
-
-        if (
-            approved > 0 &&
-            exam.status === "processing"
-        ) {
-
-            await exam.update({
-                status: "review"
-            });
-
-        }
-
+        // Guardar apenas novos números. Uma falha não apaga a revisão
+        // anterior, os IDs de perguntas ou as respostas dos alunos.
+        await this.saveExtractedQuestions(job.id, exam.id, questions, document, pages, totalQuestions);
         return questions.length;
     }
-
 
     // ==================================================
     // FIND JOB
@@ -446,13 +381,14 @@ class ExamExtractionService {
         // PDF não tiver secções reconhecíveis.
         // ==============================================
 
-        if (answerKey.file_path) {
+        const keyPath = locateDocument(answerKey);
+        if (keyPath) {
 
             try {
 
                 const { lines, sections } =
                     await readBrochure(
-                        answerKey.file_path,
+                        keyPath,
                         answerKey.original_name
                     );
 
@@ -559,11 +495,10 @@ class ExamExtractionService {
 
 
     // ==================================================
-    // SAVE AI RESULT
-    // Usaremos esta função quando ligarmos a IA.
+    // GUARDAR EXTRAÇÃO E ESTADO NUMA ÚNICA TRANSACÇÃO
     // ==================================================
 
-    async saveExtractedQuestions(jobId,examId,questions){
+    async saveExtractedQuestions(jobId, examId, questions, document, pages, declaredTotal) {
         const transaction = await sequelize.transaction();
         try {
 
@@ -583,11 +518,23 @@ class ExamExtractionService {
             }
 
 
-            for (
-                const questionData
-                of questions
-            ) {
-
+            const exam = await Exam.findByPk(examId, {
+                transaction, lock: transaction.LOCK.UPDATE
+            });
+            if (!exam || (document && job.exam_document_id !== document.id)) {
+                throw new Error("Processo de extração inválido para este exame.");
+            }
+            const query = {
+                where: { exam_id: examId }, attributes: ["question_number"],
+                transaction, lock: transaction.LOCK.UPDATE
+            };
+            const previous = await ExtractedQuestion.findAll(query);
+            const approved = await ExamQuestion.findAll(query);
+            const additions = missingQuestions(questions, previous, approved);
+            if (Number(exam.total_questions) > Math.max(questions.length, declaredTotal || 0)) {
+                throw new Error("O PDF contém menos perguntas do que as registadas. Confira a versão.");
+            }
+            for (const questionData of additions) {
                 const extractedQuestion =
                     await ExtractedQuestion
                         .create(
@@ -682,31 +629,23 @@ class ExamExtractionService {
             }
 
 
-            await job.update(
-                {
-                    status:
-                        "completed",
-
-                    total_questions:
-                        questions.length,
-
-                    completed_at:
-                        new Date()
-                },
-                {
-                    transaction
-                }
-            );
-
-
+            if (document) {
+                await document.update({ status: "processed", pages }, { transaction });
+            }
+            if (exam.status !== "published" && exam.status !== "inactive") {
+                await exam.update({
+                    status: "review", total_questions: questions.length
+                }, { transaction });
+            }
+            await job.update({
+                status: "completed",
+                total_questions: additions.length,
+                total_pages: pages,
+                processed_pages: pages,
+                completed_at: new Date()
+            }, { transaction });
             await transaction.commit();
-
-
-            return await this.findJobById(
-                jobId
-            );
-
-
+            return job;
         } catch (error) {
 
             await transaction.rollback();

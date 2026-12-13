@@ -1,3 +1,4 @@
+import { Op } from "sequelize";
 import sequelize from "../config/database.js";
 
 import {
@@ -6,6 +7,7 @@ import {
     Question,
     QuestionOption,
     ExamQuestion,
+    ExamAttempt,
     Exam,
     ExamDocument,
     ExamExtractionJob,
@@ -688,8 +690,8 @@ class ExtractedQuestionService {
                 },
                 {
                     where: {
-                        id:
-                            question.exam_id
+                        id: question.exam_id,
+                        status: { [Op.notIn]: ["published", "inactive"] }
                     },
 
                     transaction
@@ -855,13 +857,20 @@ async approve(id) {
         // 6. VERIFICAR EXAME
         // =====================================================
 
-        const exam = await Exam.findByPk(
-            extracted.exam_id,
-            {
-                transaction
-            }
-        );
+        const exam = await Exam.findByPk(extracted.exam_id, {
+            transaction, lock: transaction.LOCK.UPDATE
+        });
 
+        const running = await ExamAttempt.findOne({
+            where: {
+                exam_id: extracted.exam_id, status: "in_progress",
+                [Op.or]: [{ expires_at: null }, { expires_at: { [Op.gt]: new Date() } }]
+            },
+            attributes: ["id"], transaction, lock: transaction.LOCK.UPDATE
+        });
+        if (running) {
+            throw new Error("Há alunos a realizar esta prova. Aguarde o fim das tentativas para aprovar.");
+        }
 
         if (!exam) {
 
@@ -1105,8 +1114,7 @@ async approve(id) {
 
         await exam.update(
             {
-                total_questions:
-                    totalQuestions,
+                total_questions: Math.max(totalQuestions, Number(exam.total_questions) || 0),
 
                 total_marks:
                     totalMarks
@@ -1140,7 +1148,7 @@ async approve(id) {
         // Se todas as questões já foram revistas,
         // o exame fica pronto para a etapa final de revisão.
 
-        if (pendingQuestions === 0) {
+        if (pendingQuestions === 0 && !["published", "inactive"].includes(exam.status)) {
 
             await exam.update(
                 {

@@ -1,180 +1,54 @@
-import {Exam,ExamDocument} from "../models/index.js";
+import { Exam, ExamDocument, ExamQuestion, ExtractedQuestion } from "../models/index.js";
+import { readCover, checkYear } from "./examPdfReader.js";
+import { missingQuestions, numberGaps } from "./examRecovery.js";
+import sequelize from "../config/database.js";
 import PdfExtractionService from "./pdfExtractionService.js";
 import ExamExtractionService from "./examExtractionService.js";
 import { parseAnswerKeyText } from "./answerKeyParser.js";
 import path from "path";
-import fs from "fs";
-import { fileURLToPath } from "url";
-
-// Raiz do backend (backend/). Serviço está em
-// backend/src/services/, por isso sobemos 2 níveis.
-// Isto torna a resolução de caminhos independentemente
-// do cwd de onde o servidor foi lançado.
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BACKEND_ROOT = path.resolve(__dirname, "../..");
-
-
-// ======================================================
-// RESOLUÇÃO DO FICHEIRO EM DISCO
-//
-// exam_documents.file_path guarda o caminho que o multer
-// devolveu no upload — frequentemente absoluto (ex.:
-// D:\Projectos\...\src\uploads\exams\x.pdf). Quando a base
-// de dados é levada para outro servidor esse caminho deixa
-// de existir e o enunciado nunca é servido, apesar de o
-// ficheiro estar em src/uploads. Aqui tenta-se o caminho
-// gravado e, se falhar, procura-se o mesmo nome de
-// ficheiro dentro das pastas de upload.
-// ======================================================
-
-const UPLOAD_ROOTS = [
-    path.join(BACKEND_ROOT, "src", "uploads"),
-    path.join(BACKEND_ROOT, "uploads")
-].filter((root) => fs.existsSync(root));
-
-
-// Caminhos gravados em Windows usam "\\"; em Linux essa
-// barra não é separador e o basename saía errado (o
-// fallback por nome nunca encontrava o ficheiro).
-const normalizePath = (value) =>
-    String(value || "").trim().replace(/\\/g, "/");
-
-const isReadableFile = (candidate) => {
-    if (!candidate) {
-        return false;
-    }
-
-    try {
-        return fs.existsSync(candidate) && fs.statSync(candidate).isFile();
-    } catch (error) {
-        return false;
-    }
-};
-
-
-// Parte do caminho depois de "uploads/":
-//   "src/uploads/exams/x.pdf"              -> "exams/x.pdf"
-//   "D:/.../src/uploads/bulk/x.pdf"        -> "bulk/x.pdf"
-const uploadRelativeKey = (value) => {
-    const normalized = normalizePath(value);
-    const marker = "/uploads/";
-    const index = normalized.toLowerCase().lastIndexOf(marker);
-
-    if (index >= 0) {
-        return normalized
-            .slice(index + marker.length)
-            .replace(/^\/+/, "");
-    }
-
-    if (normalized.toLowerCase().startsWith("uploads/")) {
-        return normalized.slice("uploads/".length);
-    }
-
-    return "";
-};
-
-const findUploadedFile = (fileName) => {
-    if (!fileName) {
-        return null;
-    }
-
-    const queue = [...UPLOAD_ROOTS];
-
-    while (queue.length) {
-        const directory = queue.shift();
-
-        let entries;
-
-        try {
-            entries = fs.readdirSync(directory, { withFileTypes: true });
-        } catch (error) {
-            continue;
-        }
-
-        for (const entry of entries) {
-            const fullPath = path.join(directory, entry.name);
-
-            if (entry.isDirectory()) {
-                queue.push(fullPath);
-                continue;
-            }
-
-            if (entry.name === fileName) {
-                return fullPath;
-            }
-        }
-    }
-
-    return null;
-};
-
-const resolveDocumentPath = (filePath, alternativeNames = []) => {
-
-    const normalized = normalizePath(filePath);
-    const baseName = normalized ? path.posix.basename(normalized) : "";
-    const relativeKey = normalized ? uploadRelativeKey(normalized) : "";
-
-    const candidates = [];
-
-    if (normalized) {
-        candidates.push(normalized);
-        candidates.push(path.resolve(BACKEND_ROOT, normalized));
-        candidates.push(path.resolve(normalized));
-    }
-
-    if (relativeKey) {
-        for (const root of UPLOAD_ROOTS) {
-            candidates.push(path.join(root, relativeKey));
-        }
-    }
-
-    if (baseName) {
-        for (const root of UPLOAD_ROOTS) {
-            candidates.push(path.join(root, baseName));
-        }
-    }
-
-    // Alternativa pelo nome original (ex.: "Quimica_2020.pdf"):
-    // acontece quando o PDF é copiado à mão para src/uploads.
-    const alternativeBaseNames = alternativeNames
-        .map((name) => path.posix.basename(normalizePath(name)))
-        .filter(Boolean);
-
-    for (const name of alternativeBaseNames) {
-        for (const root of UPLOAD_ROOTS) {
-            candidates.push(path.join(root, name));
-        }
-    }
-
-    for (const candidate of candidates) {
-        if (isReadableFile(candidate)) {
-            // res.sendFile exige caminho absoluto. Um file_path
-            // relativo ("src/uploads/...") existe a partir do cwd
-            // mas era devolvido relativo e o sendFile falhava com
-            // "path must be absolute or specify root".
-            return path.resolve(candidate);
-        }
-    }
-
-    for (const name of [baseName, ...alternativeBaseNames]) {
-        if (!name) {
-            continue;
-        }
-
-        const found = findUploadedFile(name);
-
-        if (found) {
-            return path.resolve(found);
-        }
-    }
-
-    return null;
-};
-
+import { documentLocator, locateDocument } from "./examFiles.js";
 
 class ExamDocumentService {
 
-    async upload(examId,file,documentType){
+    async audit() {
+        const [exams, documents, approved, extracted] = await Promise.all([
+            Exam.findAll({ where: { catalog_only: false },
+                attributes: ["id", "title", "year", "status", "total_questions"],
+                order: [["year", "DESC"], ["id", "DESC"]] }),
+            ExamDocument.findAll({ where: { document_type: "exam" },
+                attributes: ["exam_id", "id", "file_path", "file_size", "file_name", "original_name"],
+                order: [["id", "DESC"]] }),
+            ExamQuestion.findAll({ attributes: ["exam_id", "question_number"], raw: true }),
+            ExtractedQuestion.findAll({ attributes: ["exam_id", "question_number", "status"], raw: true })
+        ]);
+        const locate = documentLocator();
+        const group = rows => {
+            const map = new Map();
+            for (const row of rows) {
+                if (!map.has(row.exam_id)) map.set(row.exam_id, []);
+                map.get(row.exam_id).push(row);
+            }
+            return map;
+        };
+        const files = group(documents);
+        const live = group(approved);
+        const review = group(extracted);
+        return exams.map(exam => {
+            const copies = files.get(exam.id) || [];
+            const pdf = copies.find(doc => locate(doc));
+            const active = live.get(exam.id) || [];
+            const drafts = review.get(exam.id) || [];
+            const gaps = numberGaps(active.length ? active : drafts);
+            return {
+                id: exam.id, title: exam.title, approved: active.length,
+                pending: drafts.filter(row => row.status === "pending").length,
+                expected: exam.total_questions, gaps,
+                document_id: pdf?.id || null, registered: copies.length > 0
+            };
+        });
+    }
+
+    async upload(examId, file, documentType, asRevision = false) {
         if (!file) {
             throw new Error(
                 "Documento do exame é obrigatório"
@@ -275,7 +149,7 @@ class ExamDocumentService {
         }
 
 
-        const document = await ExamDocument.create({
+        const values = {
                 exam_id: examId,
                 file_name:file.filename,
                 original_name:file.originalname,
@@ -286,14 +160,43 @@ class ExamDocumentService {
                 document_type: type,
                 parsed_answers: parsedAnswers,
                 status:"uploaded"
+        };
+
+        // Uma numeração diferente exige novos identificadores e um gabarito próprio.
+        if (asRevision && type === "exam") {
+            return sequelize.transaction(async transaction => {
+                const revision = await Exam.create({
+                    title: exam.title.slice(0, 150) + " (revisão #" + exam.id + ")",
+                    university_id: exam.university_id, subject_id: exam.subject_id,
+                    year: exam.year, exam_type: exam.exam_type, status: "draft",
+                    duration_minutes: exam.duration_minutes, total_questions: 0
+                }, { transaction });
+                return ExamDocument.create({ ...values, exam_id: revision.id }, { transaction });
             });
+        }
+
+        // Um ficheiro novo passaria logo a ser mostrado aos alunos.
+        // Validar antes da associação. As digitalizações que exigem OCR
+        // entram em revisão separada, fora do pedido de upload.
+        if (type === "exam" && exam.status === "published") {
+            const cover = await readCover(file.path);
+            checkYear(cover, exam.year);
+            const check = PdfExtractionService.inspectExam(cover);
+            if (check.error || check.needsOcr || check.count < exam.total_questions) {
+                throw new Error("Não foi possível confirmar a prova publicada. Crie uma versão separada para revisão.");
+            }
+            const query = { where: { exam_id: exam.id }, attributes: ["question_number"] };
+            missingQuestions(PdfExtractionService.extractQuestions(cover.text),
+                await ExtractedQuestion.findAll(query), await ExamQuestion.findAll(query));
+        }
+        const document = await ExamDocument.create(values);
 
 
         // Apenas o enunciado coloca o exame em
         // processamento (o gabarito não altera o
         // estado do exame).
 
-        if (type === "exam") {
+        if (type === "exam" && exam.status !== "published") {
 
             await exam.update({
                 status:
@@ -336,7 +239,7 @@ class ExamDocumentService {
 
 
     async findByExam(examId){
-        return await ExamDocument.findAll({
+        const documents = await ExamDocument.findAll({
             where: {
                 exam_id:
                     examId
@@ -347,6 +250,18 @@ class ExamDocumentService {
             ]
 
         });
+        const locate = documentLocator();
+        return documents.map(document => ({
+            ...document.toJSON(),
+            available: Boolean(locate(document))
+        }));
+    }
+
+    async adminFile(examId, documentId) {
+        const document = await ExamDocument.findOne({
+            where: { exam_id: examId, id: documentId }
+        });
+        return document && locateDocument(document);
     }
 
 
@@ -387,13 +302,10 @@ class ExamDocumentService {
         // máquina (ex.: D:\Projectos\...): tenta-se cada
         // registo do mais recente para o mais antigo até
         // haver um ficheiro legível em disco.
+        const locate = documentLocator();
         for (const document of documents) {
 
-            const absolutePath =
-                resolveDocumentPath(
-                    document.file_path,
-                    [document.original_name]
-                );
+            const absolutePath = locate(document);
 
 
             if (absolutePath) {
@@ -463,13 +375,10 @@ class ExamDocumentService {
         }
 
 
+        const locate = documentLocator();
         for (const document of documents) {
 
-            const absolutePath =
-                resolveDocumentPath(
-                    document.file_path,
-                    [document.original_name]
-                );
+            const absolutePath = locate(document);
 
 
             if (absolutePath) {

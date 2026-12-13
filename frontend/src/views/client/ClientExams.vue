@@ -1056,10 +1056,14 @@ watch(
                                 }}
                             </button>
 
+                            <small v-else class="text-muted" role="status">
+                                Sem PDF original. Apenas texto guardado, que pode estar incompleto.
+                            </small>
+
                             <button
                                 type="button"
                                 class="btn-start"
-                                :disabled="startingExam"
+                                :disabled="startingExam || !Number(exam.total_questions)"
                                 @click="startExam(exam)"
                             >
                                 <span
@@ -1211,7 +1215,7 @@ watch(
                             <button
                                 type="button"
                                 class="btn-start mock-start"
-                                :disabled="startingExam"
+                                :disabled="startingExam || !Number(exam.total_questions)"
                                 @click="startExam(exam)"
                             >
                                 <span

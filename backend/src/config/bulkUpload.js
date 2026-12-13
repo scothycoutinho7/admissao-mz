@@ -1,3 +1,4 @@
+import { uploadRoot } from "../services/examFiles.js";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
@@ -9,7 +10,7 @@ import fs from "fs";
 //   brochures — 2 a 3 brochuras de respostas (PDF)
 // =====================================================
 
-const uploadPath = path.resolve("src/uploads/bulk");
+const uploadPath = path.join(uploadRoot, "bulk");
 
 if (!fs.existsSync(uploadPath)) {
     fs.mkdirSync(uploadPath, { recursive: true });

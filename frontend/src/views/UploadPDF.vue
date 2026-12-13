@@ -29,6 +29,32 @@ const examFile = ref(null);
 const answerFile = ref(null);
 
 let pollTimer = null;
+let disposed = false;
+const asRevision = ref(false);
+const audit = ref(null);
+const checking = ref(false);
+const showAll = ref(false);
+const highlighted = computed(() => (audit.value || []).filter(row =>
+    showAll.value || !row.document_id || !row.approved || row.pending ||
+    row.approved !== row.expected || row.gaps.length || row.outcome
+));
+
+const checkDocuments = async () => {
+    checking.value = true;
+    error.value = "";
+    try {
+        audit.value = (await api.get("/exams/document-check")).data.exams || [];
+    } catch (err) {
+        error.value = err.response?.data?.message || "Não foi possível verificar os documentos.";
+    } finally {
+        checking.value = false;
+    }
+};
+
+const selectExam = id => {
+    selectedExamId.value = id;
+    onSelectExam();
+};
 
 // =====================================================
 // CARREGAR DADOS
@@ -111,6 +137,7 @@ const loadDocuments = async () => {
 };
 
 const onSelectExam = () => {
+    asRevision.value = false;
     success.value = "";
     error.value = "";
     examFile.value = null;
@@ -163,6 +190,7 @@ const uploadDocument = async (documentType) => {
         const formData = new FormData();
         formData.append("document", file);
         formData.append("document_type", documentType);
+        if (documentType === "exam" && asRevision.value) formData.append("as_revision", "true");
 
         const response = await api.post(
             `/exams/${selectedExamId.value}/documents`,
@@ -173,6 +201,13 @@ const uploadDocument = async (documentType) => {
             response.data.message || "Documento enviado.";
 
         if (documentType === "exam") {
+            if (asRevision.value) {
+                await loadExams();
+                selectedExamId.value = response.data.document.exam_id;
+                asRevision.value = false;
+                success.value = "Nova versão em rascunho. Extraia as questões e confirme o gabarito desta versão.";
+            }
+            audit.value = null;
             examFile.value = null;
         } else {
             answerFile.value = null;
@@ -193,90 +228,61 @@ const uploadDocument = async (documentType) => {
 // EXTRAÇÃO
 // =====================================================
 
-const extractDocument = async (documentId) => {
+const recover = async (examId, documentId) => {
+    const { data } = await api.post("/extraction/exams/" + examId + "/extract", {
+        document_id: documentId
+    });
+    for (let i = 0; i < 300 && !disposed; i++) {
+        const { data: result } = await api.get("/extraction/jobs/" + data.job.id);
+        const job = result.job;
+        if (job.status === "completed") return job.total_questions;
+        if (job.status === "failed") throw new Error(job.error_message || "A leitura falhou.");
+        await new Promise(resolve => { pollTimer = setTimeout(resolve, 1600); });
+    }
+    throw new Error("A leitura ainda pode estar em curso. Volte a verificar antes de repetir.");
+};
+
+const recoverRows = async rows => {
+    extracting.value = true;
     error.value = "";
     success.value = "";
-
-    extracting.value = true;
-    jobMessage.value = "A criar o processo de extração...";
-
+    let added = 0;
+    let failed = 0;
     try {
-        const response = await api.post(
-            `/extraction/exams/${selectedExamId.value}/extract`,
-            { document_id: documentId }
-        );
-
-        const jobId = response.data.job?.id;
-
-        await pollJob(jobId);
-    } catch (err) {
-        console.error("Erro na extração:", err);
-        error.value =
-            err.response?.data?.message ||
-            "Não foi possível extrair as questões.";
+        for (const [index, row] of rows.entries()) {
+            if (disposed) return;
+            jobMessage.value = (index + 1) + "/" + rows.length + " · " + row.title;
+            try {
+                const count = await recover(row.id, row.document_id);
+                added += count;
+                row.pending += count;
+                row.outcome = count ? count + " novas para rever" : "Sem novos números";
+            } catch (err) {
+                failed++;
+                row.outcome = err.response?.data?.message || err.message || "Falha de leitura.";
+                if (rows.length === 1) error.value = row.outcome;
+                if (err.response?.status === 401 || err.response?.status === 403) break;
+            }
+            row.selected = false;
+        }
+        if (selectedExamId.value) {
+            const message = error.value;
+            await loadDocuments();
+            if (message) error.value = message;
+        }
+        if (added || !failed) success.value = added
+            ? added + " novas questões para rever. Confirme a numeração, as alternativas e o gabarito."
+            : "Nenhum número novo. As questões registadas foram preservadas.";
+        if (failed && rows.length > 1) error.value = failed + " prova(s) precisam de atenção. Consulte a lista.";
+    } finally {
         jobMessage.value = "";
         extracting.value = false;
     }
 };
 
-const pollJob = async (jobId) => {
-    const maxAttempts = 100;
-    let attempt = 0;
-
-    const check = async () => {
-        attempt += 1;
-
-        try {
-            const response = await api.get(
-                `/extraction/jobs/${jobId}`
-            );
-
-            const job = response.data.job;
-
-            if (job?.status === "completed") {
-                jobMessage.value = "";
-                extracting.value = false;
-
-                success.value =
-                    `${job.total_questions} questão(ões) extraída(s). ` +
-                    "Revise e aprove antes de publicar.";
-
-                await loadDocuments();
-                return;
-            }
-
-            if (job?.status === "failed") {
-                jobMessage.value = "";
-                extracting.value = false;
-
-                error.value =
-                    job.error_message ||
-                    "A extração falhou.";
-                return;
-            }
-
-            jobMessage.value = "A extrair questões do PDF...";
-
-            if (attempt >= maxAttempts) {
-                extracting.value = false;
-                jobMessage.value = "";
-                error.value =
-                    "A extração demorou demasiado tempo. Atualize a página.";
-                return;
-            }
-
-            pollTimer = setTimeout(check, 1200);
-        } catch (err) {
-            extracting.value = false;
-            jobMessage.value = "";
-            error.value =
-                err.response?.data?.message ||
-                "Erro ao consultar o processo de extração.";
-        }
-    };
-
-    await check();
-};
+const extractDocument = documentId => recoverRows([{
+    id: selectedExamId.value, title: selectedExam.value?.title, document_id: documentId
+}]);
 
 const openReview = () => {
     router.push({
@@ -289,20 +295,25 @@ const openReview = () => {
 // AUXILIARES
 // =====================================================
 
-const fileUrl = (doc) => {
-    const base = (api.defaults.baseURL || "")
-        .replace(/\/api\/?$/, "");
-
-    const url = `${base}/uploads/exams/${doc.file_name}`;
-
-    // O backend exige admin para /uploads/exams/* e
-    // este link abre em nova aba sem header Authorization,
-    // por isso o token admin vai na query.
-    const token = localStorage.getItem("token");
-
-    return token
-        ? `${url}?token=${encodeURIComponent(token)}`
-        : url;
+const previewDocument = async doc => {
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    try {
+        const { data } = await api.get("/exams/" + doc.exam_id + "/documents/" + doc.id + "/pdf",
+            { responseType: "blob" });
+        const url = URL.createObjectURL(data);
+        if (tab) tab.location.replace(url);
+        else {
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = doc.original_name;
+            link.click();
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 120000);
+    } catch {
+        tab?.close();
+        error.value = "Não foi possível abrir o PDF. Confirme se o ficheiro continua no servidor.";
+    }
 };
 
 const formatBytes = (size) => {
@@ -366,6 +377,7 @@ const answersPreview = (answers) => {
 onMounted(loadExams);
 
 onUnmounted(() => {
+    disposed = true;
     if (pollTimer) clearTimeout(pollTimer);
 });
 </script>
@@ -413,6 +425,44 @@ onUnmounted(() => {
             <button type="button" class="btn-close" @click="error = ''"></button>
         </div>
 
+        <section class="card border-0 shadow-sm mb-4 p-3">
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                <button class="btn btn-outline-primary" :disabled="checking || extracting || !!uploading"
+                        @click="checkDocuments">{{ checking ? 'A verificar…' : 'Verificar todos os exames' }}</button>
+                <template v-if="audit">
+                    <label><input type="checkbox" v-model="showAll" /> Mostrar todos ({{ audit.length }})</label>
+                    <button class="btn btn-primary ms-auto" @click="recoverRows(highlighted.filter(row => row.selected))"
+                            :disabled="checking || extracting || !!uploading || !highlighted.some(row => row.selected)">
+                        Recuperar seleccionados
+                    </button>
+                </template>
+            </div>
+            <div v-if="audit" class="mt-3">
+                <p class="small mb-2">A verificação compara os registos e procura os PDFs. Só a recuperação lê as páginas.
+                    Os saltos podem estar previstos na prova. Mantenha esta janela aberta durante a leitura.</p>
+                <div class="table-responsive" style="max-height: 360px">
+                    <table class="table align-middle table-sm mb-0">
+                        <thead><tr><th>Leitura</th><th>Exame</th><th>PDF</th><th>Aprovadas</th>
+                            <th>Por rever</th><th>Saltos entre números</th><th>Resultado</th></tr></thead>
+                        <tbody>
+                            <tr v-for="row in highlighted" :key="row.id">
+                                <td><input type="checkbox" v-model="row.selected" :aria-label="'Recuperar ' + row.title"
+                                           :disabled="!row.document_id || extracting" /></td>
+                                <td><button type="button" class="btn btn-link btn-sm p-0 text-start"
+                                            :disabled="extracting || !!uploading" @click="selectExam(row.id)">{{ row.title }}</button></td>
+                                <td :class="row.document_id ? 'text-success' : 'text-danger'">
+                                    {{ row.document_id ? 'Encontrado' : row.registered ? 'Repor PDF' : 'Enviar PDF' }}
+                                </td>
+                                <td>{{ row.approved }}</td><td>{{ row.pending }}</td>
+                                <td>{{ row.gaps.join(', ') || '—' }}</td><td>{{ row.outcome || '—' }}</td>
+                            </tr>
+                            <tr v-if="!highlighted.length"><td colspan="7">Sem alertas nos registos verificados.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
         <!-- SELEÇÃO DE EXAME -->
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body">
@@ -424,7 +474,7 @@ onUnmounted(() => {
                 <select
                     v-model="selectedExamId"
                     class="form-select"
-                    :disabled="loading"
+                    :disabled="loading || extracting || !!uploading"
                     @change="onSelectExam"
                 >
                     <option value="">
@@ -478,14 +528,20 @@ onUnmounted(() => {
                             />
 
                             <div class="form-text">
-                                PDF com as questões do exame (texto selecionável).
+                                PDF com texto ou páginas fotografadas. O sistema tenta uma segunda leitura se detectar falhas.
+                            </div>
+                            <div class="mt-2" v-if="extractedCount || selectedExam?.status === 'published'">
+                                <label><input type="checkbox" v-model="asRevision" />
+                                    Criar versão separada para revisão</label>
+                                <p class="small text-muted mb-0">Use esta opção se a numeração mudou. A versão publicada
+                                    e os resultados dos alunos mantêm-se intactos.</p>
                             </div>
                         </div>
 
                         <button
                             type="button"
                             class="btn btn-primary"
-                            :disabled="uploading === 'exam' || !examFile"
+                            :disabled="extracting || !!uploading || !examFile"
                             @click="uploadDocument('exam')"
                         >
                             <span
@@ -518,14 +574,13 @@ onUnmounted(() => {
                             >
                                 <div class="d-flex justify-content-between align-items-start">
                                     <div>
-                                        <a
-                                            :href="fileUrl(doc)"
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            class="fw-semibold text-decoration-none"
-                                        >
+                                        <button class="btn btn-link fw-semibold text-start p-0" type="button"
+                                                :disabled="doc.available === false" @click="previewDocument(doc)">
                                             {{ doc.original_name }}
-                                        </a>
+                                        </button>
+                                        <div v-if="doc.available === false" class="text-danger small">
+                                            Ficheiro em falta. Reponha o PDF original.
+                                        </div>
 
                                         <div class="text-muted small">
                                             {{ formatBytes(doc.file_size) }}
@@ -547,11 +602,11 @@ onUnmounted(() => {
                                 <button
                                     type="button"
                                     class="btn btn-sm btn-outline-primary mt-2"
-                                    :disabled="extracting"
+                                    :disabled="extracting || !!uploading || doc.available === false"
                                     @click="extractDocument(doc.id)"
                                 >
                                     <i class="bi bi-magic me-1"></i>
-                                    Extrair questões
+                                    {{ extractedCount ? "Recuperar questões em falta" : "Extrair questões" }}
                                 </button>
                             </li>
                         </ul>
@@ -587,7 +642,7 @@ onUnmounted(() => {
                         <button
                             type="button"
                             class="btn btn-primary"
-                            :disabled="uploading === 'answer_key' || !answerFile"
+                            :disabled="extracting || !!uploading || !answerFile"
                             @click="uploadDocument('answer_key')"
                         >
                             <span
@@ -618,14 +673,13 @@ onUnmounted(() => {
                                 class="mb-3"
                             >
                                 <div class="d-flex justify-content-between align-items-start">
-                                    <a
-                                        :href="fileUrl(doc)"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        class="fw-semibold text-decoration-none"
-                                    >
-                                        {{ doc.original_name }}
-                                    </a>
+                                    <button class="btn btn-link fw-semibold text-start p-0" type="button"
+                                                :disabled="doc.available === false" @click="previewDocument(doc)">
+                                            {{ doc.original_name }}
+                                        </button>
+                                        <div v-if="doc.available === false" class="text-danger small">
+                                            Ficheiro em falta. Reponha o PDF original.
+                                        </div>
 
                                     <span
                                         class="badge"

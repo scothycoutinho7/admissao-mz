@@ -25,13 +25,12 @@ import subprocess
 import pymupdf
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TESS = os.environ.get(
-    "TESSERACT_PATH",
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+TESS = os.environ.get("TESSERACT_PATH") or (
+    r"C:\Program Files\Tesseract-OCR\tesseract.exe" if os.name == "nt" else "tesseract"
 )
-TESSDATA = os.environ.get(
-    "TESSDATA_DIR",
-    os.path.join(BACKEND_DIR, ".tools", "tessdata")
+LOCAL_DATA = os.path.join(BACKEND_DIR, ".tools", "tessdata")
+TESSDATA = os.environ.get("TESSDATA_DIR") or (
+    LOCAL_DATA if os.path.isdir(LOCAL_DATA) else None
 )
 
 # Uso: python scripts/reocr_pdfs.py [SRC_DIR] [DST_DIR]
@@ -65,20 +64,21 @@ CONF_MIN = float(os.environ.get("OCR_CONF", "25"))
 OCR_LANG = os.environ.get("OCR_LANG", "por")
 
 
-def ocr_lines(png_path):
+def ocr_lines(png_path, adaptive=False):
     """Corre o Tesseract e devolve as linhas agrupadas,
     ordenadas por (y, x), com coordenadas em pixels."""
 
-    proc = subprocess.run(
-        [
-            TESS, png_path, "stdout",
-            "-l", OCR_LANG,
-            "--tessdata-dir", TESSDATA,
-            "--psm", PSM,
-            "tsv"
-        ],
-        capture_output=True
-    )
+    command = [TESS, png_path, "stdout", "-l", OCR_LANG, "--psm", PSM]
+    if TESSDATA:
+        command.extend(["--tessdata-dir", TESSDATA])
+    if adaptive:
+        # Fotografias com sombras podem parecer páginas vazias.
+        command.extend(["-c", "thresholding_method=2"])
+    command.extend(["-c", "tessedit_create_tsv=1"])
+    proc = subprocess.run(command, capture_output=True)
+    if proc.returncode:
+        detail = proc.stderr.decode("utf-8", "replace").strip()[-500:]
+        raise RuntimeError(f"Tesseract ({proc.returncode}): {detail}")
 
     lines = {}
 
@@ -141,6 +141,9 @@ def reocr(src_path, dst_path):
         # Renderizar ANTES do redact (a imagem
         # original é que interessa para o OCR)
         pixmap = page.get_pixmap(dpi=DPI)
+        if pixmap.is_unicolor and all(c == 255 for c in pixmap.pixel(0, 0)):
+            # Algumas provas têm uma página de verso em branco.
+            continue
 
         # Remover a camada de texto ANTIGA (OCR
         # corrompido) — sem ela o pdf-parse extrai
@@ -164,6 +167,12 @@ def reocr(src_path, dst_path):
             pixmap.save(tmp_path)
 
             lines = ocr_lines(tmp_path)
+            if not lines:
+                lines = ocr_lines(tmp_path, adaptive=True)
+            if not lines:
+                raise RuntimeError(
+                    f"Página {page_index + 1} sem texto reconhecido após duas leituras."
+                )
         finally:
             os.unlink(tmp_path)
 

@@ -1,4 +1,4 @@
-import {Exam,University,Subject,ExamDocument,ExamQuestion,Question,QuestionOption} from "../models/index.js";
+import {Exam,University,Subject,ExamDocument,ExamQuestion,Question,QuestionOption,ExtractedQuestion} from "../models/index.js";
 
 
 class ExamService {
@@ -380,19 +380,6 @@ class ExamService {
                 })
             ) || actualQuestions;
 
-        if (
-            Number(exam.total_questions) !== actualQuestions ||
-            Number(exam.total_marks) !== marksSum
-        ) {
-
-            await exam.update({
-                total_questions: actualQuestions,
-                total_marks: marksSum
-            });
-
-        }
-
-
         // Catálogo de exames resolvidos: o produto é o PDF do
         // caderno, por isso não há questões a validar.
         const isCatalogue = Boolean(exam.catalog_only);
@@ -411,6 +398,15 @@ class ExamService {
                 where: { exam_id: exam.id },
                 attributes: ["question_id", "question_number"]
             });
+
+            const numbers = new Set(examQuestions.map(row => Number(row.question_number)));
+            const pending = await ExtractedQuestion.findAll({
+                where: { exam_id: exam.id, status: "pending" }, attributes: ["question_number"]
+            });
+            if (actualQuestions < Number(exam.total_questions) ||
+                numbers.size !== actualQuestions || pending.some(q => !numbers.has(Number(q.question_number)))) {
+                throw new Error("Numeração incompleta ou repetida. Reveja as questões antes de publicar.");
+            }
 
             const optionRows = await QuestionOption.findAll({
                 where: {
@@ -445,7 +441,7 @@ class ExamService {
         }
 
         if (
-            exam.total_questions <= 0 &&
+            actualQuestions <= 0 &&
             !isCatalogue
         ) {
 
@@ -457,9 +453,7 @@ class ExamService {
 
 
         if (
-            Number(
-                exam.total_marks
-            ) <= 0 &&
+            marksSum <= 0 &&
             !isCatalogue
         ) {
 
@@ -501,25 +495,21 @@ class ExamService {
         });
 
         const withoutAnswer = questions.filter(
-            (item) => !(item.question?.options || []).some(
-                (option) => option.is_correct === true
-            )
+            item => (item.question?.options || []).filter(
+                option => option.is_correct === true
+            ).length !== 1
         );
 
         if (withoutAnswer.length > 0) {
             throw new Error(
-                `O exame tem ${withoutAnswer.length} questão(ões) sem gabarito. Aplique as respostas antes de publicar.`
+                `O exame tem ${withoutAnswer.length} questão(ões) sem uma única resposta certa. Reveja o gabarito.`
             );
         }
 
 
         await exam.update({
-
-            status:
-                "published"
-
+            status: "published", total_questions: actualQuestions, total_marks: marksSum
         });
-
 
         return await this.findById(id);
     }

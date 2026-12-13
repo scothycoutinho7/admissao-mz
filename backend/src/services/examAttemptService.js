@@ -37,11 +37,16 @@ class ExamAttemptService {
                 throw new Error("A conta do estudante está inactiva.");
             }
 
-            const exam = await Exam.findByPk(examId, { transaction });
+            const exam = await Exam.findByPk(examId, { transaction, lock: transaction.LOCK.UPDATE });
             if (!exam) throw new Error("Exame não encontrado");
             if (exam.status !== "published") {
                 throw new Error("Este exame ainda não está disponível");
             }
+
+            const availableQuestions = await ExamQuestion.count({
+                where: { exam_id: exam.id }, transaction
+            });
+            if (!availableQuestions) throw new Error("Esta prova está sem questões. Contacte o suporte.");
 
             const activeAttempt = await ExamAttempt.findOne({
                 where: { exam_id: examId, client_id: clientId, status: "in_progress" },
@@ -96,7 +101,7 @@ class ExamAttemptService {
                 started_at: now,
                 expires_at: expiresAt,
                 status: "in_progress",
-                total_questions: exam.total_questions,
+                total_questions: availableQuestions,
                 max_questions: null,
                 total_marks: exam.total_marks
             }, { transaction });

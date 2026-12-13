@@ -12,7 +12,8 @@ class ExamDocumentController {
                 await ExamDocumentService.upload(
                     req.params.examId,
                     req.file,
-                    req.body?.document_type
+                    req.body?.document_type,
+                    req.body?.as_revision === "true"
                 );
 
 
@@ -39,6 +40,27 @@ class ExamDocumentController {
 
     }
 
+
+    async audit(req, res, next) {
+        try {
+            return res.json({ exams: await ExamDocumentService.audit() });
+        } catch (error) {
+            next(error);
+        }
+    }
+
+    async preview(req, res, next) {
+        try {
+            const file = await ExamDocumentService.adminFile(
+                req.params.examId, req.params.documentId
+            );
+            if (!file) return res.status(404).json({ message: "PDF não encontrado no servidor." });
+            res.set("Cache-Control", "private, no-store");
+            return res.type("application/pdf").sendFile(file);
+        } catch (error) {
+            next(error);
+        }
+    }
 
     async byExam(req, res) {
         try {

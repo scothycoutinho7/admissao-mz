@@ -170,7 +170,7 @@
                         <section class="card border-0 shadow-sm document-card">
                             <header class="document-card-header">
                                 <div>
-                                    <h6><i class="bi bi-file-earmark-pdf me-2"></i>Prova original</h6>
+                                    <h6><i class="bi bi-file-earmark-text me-2"></i>{{ textMode ? "Enunciado em texto" : "Prova original" }}</h6>
                                     <small>{{ attempt.exam?.title || "Documento do exame" }}</small>
                                 </div>
                                 <span class="document-page-label" v-if="pdfPageCount">PDF · página {{ activePdfPage }} de {{ pdfPageCount }}</span>
@@ -232,11 +232,22 @@
                                     Tentar leitor interno
                                 </button>
                             </div>
-                            <div v-else class="document-placeholder document-unavailable">
-                                <i class="bi bi-file-earmark-x"></i>
-                                <strong>PDF indisponível</strong>
-                                <span>{{ documentError || "Este exame não tem um enunciado em PDF associado." }}</span>
-                                <button v-if="documentError" type="button" class="btn btn-sm btn-outline-primary" @click="loadExamDocument">Tentar novamente</button>
+                            <div v-else class="text-exam p-3 p-lg-4">
+                                <div class="alert alert-warning" role="status">
+                                    <strong>PDF indisponível.</strong> O texto guardado pode estar incompleto,
+                                    sobretudo nas figuras e fórmulas.
+                                    <button type="button" class="btn btn-sm btn-outline-secondary ms-1"
+                                            @click="loadExamDocument">Tentar abrir o PDF</button>
+                                    <small v-if="documentError" class="d-block mt-1">{{ documentError }}</small>
+                                </div>
+                                <article v-if="activeQuestion" aria-live="polite">
+                                    <h5>Questão {{ displayQuestionNumber(activeQuestionIndex) }}</h5>
+                                    <p class="text-statement">{{ activeQuestion.question?.statement || "Enunciado em falta. Contacte o suporte." }}</p>
+                                    <p v-for="option in activeQuestionOptions" :key="option.id">
+                                        <strong>{{ option.option_letter }}.</strong> {{ option.option_text || "Alternativa sem texto" }}
+                                    </p>
+                                </article>
+                                <p v-else>Nenhuma questão disponível nesta prova.</p>
                             </div>
                             <div v-if="pdfPageCount" class="pdf-sync-caption" :class="{ 'pdf-sync-warning': !pdfOverlayReady }">
                                 <i :class="pdfOverlayReady ? 'bi bi-link-45deg' : 'bi bi-info-circle'"></i>
@@ -258,7 +269,7 @@
                             <header class="answer-sheet-header">
                                 <div>
                                     <h6><i class="bi bi-grid-3x3-gap me-2"></i>Questões</h6>
-                                    <small>Clique num número para acompanhar a questão no PDF.</small>
+                                    <small>Seleccione um número para ver a questão.</small>
                                 </div>
                                 <span class="answer-count">{{ answeredCount }}/{{ questions.length }} respondidas</span>
                             </header>
@@ -294,7 +305,7 @@
                             </div>
                         </section>
 
-                        <section class="card border-0 shadow-sm sync-info-card mb-3">
+                        <section v-if="pdfPageCount" class="card border-0 shadow-sm sync-info-card mb-3">
                             <div class="sync-info-heading"><i class="bi bi-info-circle-fill me-2"></i>Informação</div>
                             <div class="sync-info-body">
                                 <i class="bi bi-link-45deg"></i>
@@ -313,7 +324,7 @@
                             <header class="passage-header">
                                 <div>
                                     <h6><i class="bi bi-file-text me-2"></i>Texto de apoio</h6>
-                                    <small>Texto a que se refere esta questão. Pode continuar a folhear o enunciado no PDF.</small>
+                                    <small>Texto a que se refere esta questão.</small>
                                 </div>
                                 <button
                                     type="button"
@@ -342,7 +353,7 @@
                             <header class="answer-options-header">
                                 <div>
                                     <h6><i class="bi bi-ui-radios me-2"></i>Questão {{ displayQuestionNumber(activeQuestionIndex) }}</h6>
-                                    <small>Toque numa letra para responder. No PDF também pode clicar sobre a alternativa.</small>
+                                    <small>Toque numa letra para responder.</small>
                                 </div>
                                 <button
                                     type="button"
@@ -576,6 +587,7 @@ import {
 } from "vue-router";
 
 import api from "../../services/api.js";
+import { answersForQuestions } from "../../utils/attemptAnswers.js";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import PdfWorker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker&inline";
 import {detectAlternativeGroups,detectQuestionAnchors,buildDocumentTargets
@@ -701,18 +713,12 @@ const attemptId = route.params.attemptId;
 // DERIVED
 // ======================================================
 
-const answeredCount =
-    computed(() => {
-
-        return Object.values(
-            answers.value
-        ).filter(
-            answer =>
-                answer?.selected_option_id
-        ).length;
-
-    });
-
+const textMode = computed(() =>
+    !documentLoading.value && !pdfPageCount.value && !pdfFallbackUrl.value
+);
+const answeredCount = computed(() =>
+    questions.value.filter(question => isQuestionAnswered(question.id)).length
+);
 
 const unansweredCount =
     computed(() => {
@@ -845,24 +851,6 @@ const loadAttempt =
             response.data?.attempt ||
             response.data?.data ||
             response.data;
-
-            console.log("DADOS DA TENTATIVA:", attempt.value);
-
-console.log("DATA DE EXPIRAÇÃO:", attempt.value?.expires_at);
-
-console.log(
-    "DATA INTERPRETADA:",
-    new Date(attempt.value?.expires_at).toString()
-);
-
-console.log(
-    "DATA ACTUAL DO COMPUTADOR:",
-    new Date().toString()
-);
-console.log(
-    "RESPOSTA COMPLETA DA API:",
-    JSON.stringify(response.data, null, 2)
-);
 
     };
 
@@ -1195,21 +1183,7 @@ const loadAnswers =
                 ? data
                 : data?.answers || [];
 
-        const mapped = {};
-
-        list.forEach(
-            answer => {
-
-                mapped[
-                    answer.exam_question_id
-                ] = answer;
-
-            }
-        );
-
-        answers.value =
-            mapped;
-
+        answers.value = answersForQuestions(questions.value, list);
     };
 
 
@@ -1297,6 +1271,7 @@ const selectOption =
         }
 
 
+        const previous = answers.value[question.id];
         /* Interface imediata */
         answers.value = {
 
@@ -1343,6 +1318,10 @@ const selectOption =
 
         } catch (err) {
 
+            if (answers.value[question.id]?.selected_option_id === option.id) {
+                if (previous) answers.value[question.id] = previous;
+                else delete answers.value[question.id];
+            }
             console.error(err);
 
             saveError.value =
@@ -1900,6 +1879,9 @@ onBeforeUnmount(() => {
 }
 
 .pdf-sync-warning { color: #8a6500; background: #fff8df; }
+
+.text-exam { overflow: auto; overflow-wrap: anywhere; }
+.text-statement { white-space: pre-wrap; line-height: 1.65; }
 
 .document-placeholder {
     min-height: 520px;

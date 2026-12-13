@@ -26,7 +26,7 @@ import {
 import ExamDocumentService from "./examDocumentService.js";
 import ExamExtractionService from "./examExtractionService.js";
 
-const WAIT_TIMEOUT_MS = 180000;
+const WAIT_TIMEOUT_MS = 360000;
 const WAIT_INTERVAL_MS = 1200;
 
 

@@ -1,5 +1,4 @@
 import sequelize from "../config/database.js";
-import { Op } from "sequelize";
 
 import {
     Exam,
@@ -13,6 +12,34 @@ import {
 import AiExplanationService
     from "./aiExplanationService.js";
 
+
+// Uma tentativa antiga pode conter respostas de outra versão da prova.
+export function currentAnswers(rows) {
+    const byQuestion = new Map();
+    for (const row of rows) {
+        const id = row.exam_question_id;
+        if (row.selected_option_id == null || !row.examQuestion || !row.selectedOption ||
+            row.examQuestion.question_id !== row.selectedOption.question_id ||
+            byQuestion.has(id)) continue;
+        byQuestion.set(id, row);
+    }
+    return [...byQuestion.values()];
+}
+
+async function loadCurrentAnswers(attempt, transaction) {
+    const rows = await StudentAnswer.findAll({
+        where: { exam_attempt_id: attempt.id },
+        include: [
+            { model: ExamQuestion, as: "examQuestion", required: true,
+                where: { exam_id: attempt.exam_id }, attributes: ["id", "question_id", "marks"] },
+            { model: QuestionOption, as: "selectedOption", required: true,
+                attributes: ["id", "question_id", "is_correct"] }
+        ],
+        order: [["answered_at", "DESC"], ["id", "DESC"]],
+        transaction
+    });
+    return currentAnswers(rows);
+}
 
 class StudentAnswerService {
 
@@ -315,13 +342,7 @@ class StudentAnswerService {
 
             await attempt.update(
                 {
-                    answered_questions: await StudentAnswer.count({
-                        where: {
-                            exam_attempt_id: attemptId,
-                            selected_option_id: { [Op.ne]: null }
-                        },
-                        transaction
-                    })
+                    answered_questions: (await loadCurrentAnswers(attempt, transaction)).length
                 },
                 {
                     transaction
@@ -421,24 +442,7 @@ class StudentAnswerService {
             });
 
 
-            const answeredQuestions =
-                await StudentAnswer.count({
-
-                    where: {
-
-                        exam_attempt_id:
-                            attemptId,
-
-                        selected_option_id: {
-                            [Op.ne]: null
-                        }
-
-                    },
-
-                    transaction
-
-                });
-
+            const answeredQuestions = (await loadCurrentAnswers(attempt, transaction)).length;
 
             await attempt.update(
                 {
@@ -515,35 +519,11 @@ class StudentAnswerService {
         }
 
 
-        return await StudentAnswer.findAll({
-
-            where: {
-
-                exam_attempt_id:
-                    attemptId
-
-            },
-
-            attributes: [
-
-                "id",
-                "exam_question_id",
-                "selected_option_id",
-                "answered_at"
-
-            ],
-
-            order: [
-                [
-                    "exam_question_id",
-                    "ASC"
-                ]
-            ]
-
-        });
-
+        // O gabarito e as notas nunca fazem parte da resposta ao aluno.
+        const answers = await loadCurrentAnswers(attempt);
+        return answers.map(({ id, exam_question_id, selected_option_id, answered_at }) =>
+            ({ id, exam_question_id, selected_option_id, answered_at }));
     }
-
 
     // =====================================================
     // SUBMETER EXAME
@@ -641,62 +621,7 @@ class StudentAnswerService {
             // CARREGAR RESPOSTAS
             // =================================================
 
-            const answers =
-                await StudentAnswer.findAll({
-
-                    where: {
-
-                        exam_attempt_id:
-                            attemptId
-
-                    },
-
-                    include: [
-
-                        {
-
-                            model:
-                                ExamQuestion,
-
-                            as:
-                                "examQuestion",
-
-                            attributes: [
-
-                                "id",
-                                "marks"
-
-                            ],
-
-                            transaction
-
-                        },
-
-                        {
-
-                            model:
-                                QuestionOption,
-
-                            as:
-                                "selectedOption",
-
-                            attributes: [
-
-                                "id",
-                                "is_correct"
-
-                            ],
-
-                            transaction
-
-                        }
-
-                    ],
-
-                    transaction
-
-                });
-
+            const answers = await loadCurrentAnswers(attempt, transaction);
 
             // =================================================
             // RECORRIGIR TODAS AS RESPOSTAS
@@ -778,13 +703,7 @@ class StudentAnswerService {
                 examQuestions.length;
 
 
-            const answeredQuestions =
-                answers.filter(
-                    answer =>
-                        answer.selected_option_id !==
-                        null
-                ).length;
-
+            const answeredQuestions = answers.length;
 
             const unansweredQuestions =
                 Math.max(

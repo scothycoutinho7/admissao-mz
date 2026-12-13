@@ -137,13 +137,13 @@ const pollBatch = async () => {
                     (item) => item.status === "failed"
                 ).length;
 
-                if (batch.value.status === "failed") {
-                    error.value = batch.value.message ||
-                        `O lote falhou (${failed} ficheiro(s)).`;
+                if (batch.value.status === "failed" || failed) {
+                    success.value = "";
+                    error.value = batch.value.status === "failed"
+                        ? `O lote falhou (${failed} ficheiro(s)). Consulte os erros abaixo.`
+                        : `Lote concluído com ${failed} falha(s). Consulte os erros abaixo.`;
                 } else {
-                    success.value = failed
-                        ? `Lote concluído com ${failed} falha(s).`
-                        : "Lote concluído com sucesso.";
+                    success.value = "Lote concluído com sucesso.";
                 }
             }
         } catch (err) {
@@ -156,6 +156,15 @@ const pollBatch = async () => {
 
     await check();
 };
+
+const batchState = computed(() => {
+    const current = batch.value;
+    if (current?.status === "completed" &&
+        current.items.some(item => item.status === "failed")) {
+        return "partial";
+    }
+    return current?.status;
+});
 
 const progress = computed(() => {
     if (!batch.value) {
@@ -310,6 +319,8 @@ const statusLabel = (status) => {
         queued: "Na fila",
         processing: "A processar",
         done: "Concluído",
+        completed: "Concluído",
+        partial: "Concluído com falhas",
         skipped: "Ignorado",
         failed: "Erro"
     };
@@ -321,6 +332,8 @@ const statusClass = (status) => {
         queued: "text-bg-secondary",
         processing: "text-bg-info",
         done: "text-bg-success",
+        completed: "text-bg-success",
+        partial: "text-bg-warning",
         skipped: "text-bg-secondary",
         failed: "text-bg-danger"
     };
@@ -423,19 +436,8 @@ onUnmounted(() => {
                     Lote {{ batch.id }}
                 </h6>
 
-                <span
-                    class="badge"
-                    :class="
-                        batch.status === 'completed'
-                            ? 'text-bg-success'
-                            : 'text-bg-info'
-                    "
-                >
-                    {{
-                        batch.status === "completed"
-                            ? "Concluído"
-                            : "A processar"
-                    }}
+                <span class="badge" :class="statusClass(batchState)">
+                    {{ statusLabel(batchState) }}
                 </span>
 
                 <!-- PUBLICAR (só depois de concluído) -->
@@ -509,11 +511,11 @@ onUnmounted(() => {
                 >
                     <div
                         class="progress-bar progress-bar-striped"
-                        :class="
-                            batch.status === 'completed'
-                                ? ''
-                                : 'progress-bar-animated'
-                        "
+                        :class="{
+                            'progress-bar-animated': batchState === 'processing',
+                            'bg-danger': batchState === 'failed',
+                            'bg-warning': batchState === 'partial'
+                        }"
                         :style="{ width: progress + '%' }"
                     ></div>
                 </div>

@@ -117,6 +117,12 @@ router.post("/:examId/documents",authMiddleware,roleMiddleware(1),
 );
 
 
+router.get("/document-check", authMiddleware, roleMiddleware(1),
+    ExamDocumentController.audit.bind(ExamDocumentController));
+
+router.get("/:examId/documents/:documentId/pdf", authMiddleware, roleMiddleware(1),
+    ExamDocumentController.preview.bind(ExamDocumentController));
+
 router.get("/:examId/documents",authMiddleware,roleMiddleware(1),ExamDocumentController.byExam.bind(
         ExamDocumentController
     )
