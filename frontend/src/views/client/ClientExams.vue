@@ -615,6 +615,37 @@ watch(
         await loadFilterCourse();
     }
 );
+
+const examQuery = ref("");
+const searchField = ref(null);
+const normalizeSearch = value => String(value ?? "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const searchWords = computed(() => normalizeSearch(examQuery.value).split(" ").filter(Boolean));
+const activeExams = computed(() => {
+    if (view.value === "mock") return filteredMockExams.value;
+    return pastExams.value;
+});
+const searchIndex = computed(() => activeExams.value.map(exam => ({
+    exam,
+    text: normalizeSearch([
+        exam.title, exam.subject?.name, exam.year, exam.university?.short_name,
+        exam.university?.name, exam.institution?.name, exam.institution?.short_name
+    ].filter(Boolean).join(" "))
+})));
+const visibleExams = computed(() => {
+    const words = searchWords.value;
+    if (!words.length) return activeExams.value;
+    return searchIndex.value
+        .filter(row => words.every(word => row.text.includes(word)))
+        .map(row => row.exam);
+});
+const clearSearch = () => {
+    examQuery.value = "";
+    searchField.value?.focus();
+};
+watch([view, () => route.query.course, () => route.query.subject, () => route.query.uz],
+    () => { examQuery.value = ""; });
 </script>
 
 <template>
@@ -649,32 +680,46 @@ watch(
         </section>
 
         <!-- PAINÉIS: EXAMES ANTERIORES / SIMULADOS -->
-        <div class="panel-switch" role="tablist" aria-label="Exames anteriores ou simulados">
-            <button
-                type="button"
-                role="tab"
-                class="panel-tab"
-                :class="{ active: view === 'past' }"
-                :aria-selected="view === 'past'"
-                @click="chooseView('past')"
-            >
-                <i class="bi bi-archive me-1"></i>
-                Exames anteriores
-                <span class="tab-count">{{ pastExams.length }}</span>
-            </button>
+        <div class="exam-toolbar">
+            <div class="panel-switch" role="tablist" aria-label="Exames anteriores ou simulados">
+                <button
+                    type="button"
+                    role="tab"
+                    class="panel-tab"
+                    :class="{ active: view === 'past' }"
+                    :aria-selected="view === 'past'"
+                    @click="chooseView('past')"
+                >
+                    <i class="bi bi-archive me-1"></i>
+                    Exames anteriores
+                    <span class="tab-count">{{ pastExams.length }}</span>
+                </button>
 
-            <button
-                type="button"
-                role="tab"
-                class="panel-tab"
-                :class="{ active: view === 'mock' }"
-                :aria-selected="view === 'mock'"
-                @click="chooseView('mock')"
-            >
-                <i class="bi bi-lightning-charge me-1"></i>
-                Simulados
-                <span class="tab-count">{{ mockExams.length }}</span>
-            </button>
+                <button
+                    type="button"
+                    role="tab"
+                    class="panel-tab"
+                    :class="{ active: view === 'mock' }"
+                    :aria-selected="view === 'mock'"
+                    @click="chooseView('mock')"
+                >
+                    <i class="bi bi-lightning-charge me-1"></i>
+                    Simulados
+                    <span class="tab-count">{{ mockExams.length }}</span>
+                </button>
+            </div>
+            <div class="exam-finder" role="search" aria-label="Procurar no separador actual">
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input id="mz-exam-search" ref="searchField" v-model="examQuery"
+                    type="search" autocomplete="off" enterkeyhint="search"
+                    aria-label="Pesquisar por exame, disciplina, instituição ou ano"
+                    placeholder="Pesquisar exame, disciplina ou ano"
+                    @keydown.esc="clearSearch" />
+                <button v-if="examQuery" type="button" aria-label="Limpar pesquisa" @click="clearSearch">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+                <span class="visually-hidden" role="status" aria-live="polite">{{ searchWords.length ? visibleExams.length + ' resultados' : '' }}</span>
+            </div>
         </div>
 
         <!-- FILTRO ACTIVO (DISCIPLINA DO CURSO) -->
@@ -886,6 +931,10 @@ watch(
         </div>
 
         <!-- NENHUM EXAME -->
+        <div v-else-if="searchWords.length && !visibleExams.length" class="empty-state">
+            <h3>Nenhum resultado para esta pesquisa</h3>
+            <button type="button" class="btn btn-link" @click="clearSearch">Limpar pesquisa</button>
+        </div>
         <div
             v-else-if="pastExams.length === 0"
             class="empty-state"
@@ -932,7 +981,7 @@ watch(
                 </div>
 
                 <div class="exam-counter">
-                    {{ pastExams.length }}
+                    {{ visibleExams.length }}
                     exame(s)
                 </div>
             </div>
@@ -940,7 +989,7 @@ watch(
             <div class="row g-3">
 
                 <div
-                    v-for="exam in pastExams"
+                    v-for="exam in visibleExams"
                     :key="exam.id"
                     class="col-md-6 col-xl-3"
                 >
@@ -1144,7 +1193,7 @@ watch(
 
                 <div class="filter-footer">
                     <span>
-                        {{ filteredMockExams.length }} simulado(s) disponível(is)
+                        {{ visibleExams.length }} simulado(s) disponível(is)
                     </span>
 
                     <button type="button" class="clear-button" @click="mockSubject = ''">
@@ -1159,6 +1208,10 @@ watch(
                 <p>A carregar simulados...</p>
             </div>
 
+            <div v-else-if="searchWords.length && !visibleExams.length" class="empty-state">
+                <h3>Nenhum resultado para esta pesquisa</h3>
+                <button type="button" class="btn btn-link" @click="clearSearch">Limpar pesquisa</button>
+            </div>
             <div v-else-if="filteredMockExams.length === 0" class="empty-state">
                 <div class="empty-icon">
                     <i class="bi bi-file-earmark-x"></i>
@@ -1174,7 +1227,7 @@ watch(
             <section v-else class="mock-grid">
                 <div class="row g-3">
                     <div
-                        v-for="exam in filteredMockExams"
+                        v-for="exam in visibleExams"
                         :key="exam.id"
                         class="col-12 col-md-6 col-xl-4"
                     >
@@ -1285,6 +1338,61 @@ watch(
 </template>
 
 <style scoped>
+.exam-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 24px;
+    margin: 18px 0 14px;
+}
+#app .client-exams-page .exam-toolbar .panel-switch { margin-top: 0; }
+.exam-finder {
+    display: flex;
+    align-items: center;
+    flex: 1 1 305px;
+    min-width: 0;
+    max-width: 520px;
+    min-height: 48px;
+    padding: 0 6px 0 15px;
+    gap: 10px;
+    color: #27647b;
+    background: #fff;
+    border: 1px solid #cedfe6;
+    border-radius: 14px;
+}
+.exam-finder:focus-within {
+    border-color: #21637a;
+    box-shadow: 0 0 0 3px rgba(33,99,122,.14);
+}
+.exam-finder input {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    padding: 0;
+    height: 46px;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: #193950;
+    font: inherit;
+    font-size: 16px;
+}
+.exam-finder input::placeholder { color: #58717d; }
+.exam-finder input::-webkit-search-cancel-button { display: none; }
+.exam-finder button {
+    border: 0;
+    border-radius: 50%;
+    color: inherit;
+    background: #edf6f9;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+}
+@media (max-width: 960px) {
+    .exam-toolbar { flex-direction: column; align-items: stretch; }
+    .exam-finder { flex: none; max-width: none; }
+}
+
 .client-exams-page {
     min-height: 100vh;
     background:
@@ -2067,5 +2175,3 @@ watch(
     }
 }
 </style>
-
-
