@@ -1,4 +1,14 @@
 <script setup>
+import { ref } from "vue";
+const menuOpen = ref(false);
+const menuButton = ref(null);
+function dismissMenu() {
+    if (menuOpen.value) menuButton.value?.focus();
+    menuOpen.value = false;
+}
+function onFocusOut(event) {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) menuOpen.value = false;
+}
 import { useRouter } from "vue-router";
 import logoAdmissao from "../../assets/logo-admissao.jpeg";
 
@@ -24,10 +34,10 @@ const goToRegister = () => {
 
 <template>
 
-    <header class="public-header">
+    <header class="public-header" @keydown.esc="dismissMenu" @focusout="onFocusOut">
 
         <nav
-            class="navbar navbar-expand-lg navbar-light bg-white fixed-top"
+            class="navbar navbar-expand-xxl navbar-light bg-white fixed-top"
         >
 
             <div class="container">
@@ -49,11 +59,11 @@ const goToRegister = () => {
                 <button
                     class="navbar-toggler"
                     type="button"
-                    data-bs-toggle="collapse"
-                    data-bs-target="#publicNavbar"
+                    ref="menuButton"
+                    @click="menuOpen = !menuOpen"
                     aria-controls="publicNavbar"
-                    aria-expanded="false"
-                    aria-label="Abrir menu"
+                    :aria-expanded="menuOpen"
+                    :aria-label="menuOpen ? 'Fechar menu' : 'Abrir menu'"
                 >
 
                     <span class="navbar-toggler-icon"></span>
@@ -65,10 +75,10 @@ const goToRegister = () => {
 
                 <div
                     id="publicNavbar"
-                    class="collapse navbar-collapse"
+                    class="collapse navbar-collapse" :class="{ show: menuOpen }" @click="menuOpen = false"
                 >
 
-                    <ul class="navbar-nav ms-auto align-items-lg-center">
+                    <ul class="navbar-nav ms-auto align-items-xxl-center">
 
 
                         <!-- HOME -->

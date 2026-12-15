@@ -171,9 +171,17 @@
                             <header class="document-card-header">
                                 <div>
                                     <h6><i class="bi bi-file-earmark-pdf me-2"></i>Prova original</h6>
-                                    <small>{{ attempt.exam?.title || "Documento do exame" }}</small>
+                                    <small class="mz-repeated-title">{{ attempt.exam?.title || "Documento do exame" }}</small>
                                 </div>
                                 <span class="document-page-label" v-if="pdfPageCount">PDF · página {{ activePdfPage }} de {{ pdfPageCount }}</span>
+                                <div v-if="pdfPageCount" class="mz-pdf-zoom" role="group" aria-label="Ampliação da prova">
+                                    <button type="button" aria-label="Reduzir a prova" :disabled="pdfZoom <= 1"
+                                        @click="changePdfZoom(pdfZoom - 0.25)">−</button>
+                                    <button type="button" title="Ajustar à largura" :aria-label="'Ajustar à largura. Ampliação de ' + Math.round(pdfZoom * 100) + '%'"
+                                        @click="changePdfZoom(1)">{{ Math.round(pdfZoom * 100) }}%</button>
+                                    <button type="button" aria-label="Ampliar a prova" :disabled="pdfZoom >= 2.5"
+                                        @click="changePdfZoom(pdfZoom + 0.25)">+</button>
+                                </div>
                             </header>
 
                             <div v-if="documentLoading" class="document-placeholder">
@@ -238,6 +246,30 @@
                                 <span>{{ documentError || "Este exame não tem um enunciado em PDF associado." }}</span>
                                 <button v-if="documentError" type="button" class="btn btn-sm btn-outline-primary" @click="loadExamDocument">Tentar novamente</button>
                             </div>
+                            <div v-if="pdfPageCount && activeQuestion && activeQuestionOptions.length" class="document-responses">
+                                <button type="button" aria-label="Pergunta anterior" :disabled="!hasPreviousQuestion"
+                                    @click="goToQuestion(activeQuestionIndex - 1)">‹</button>
+                                <strong aria-live="polite">N.º {{ displayQuestionNumber(activeQuestionIndex) }}</strong>
+                                <div
+                                    class="answer-letter-row"
+                                    role="group"
+                                    :aria-label="`Resposta da questão ${displayQuestionNumber(activeQuestionIndex)}`"
+                                >
+                                    <button
+                                        v-for="option in activeQuestionOptions"
+                                        :key="`reader-${option.id}`"
+                                        type="button"
+                                        class="answer-letter-button"
+                                        :class="{ selected: selectedFor(activeQuestion) === option.id }"
+                                        :aria-pressed="selectedFor(activeQuestion) === option.id"
+                                        :aria-label="`Questão ${displayQuestionNumber(activeQuestionIndex)}, alternativa ${option.option_letter}`"
+                                        :title="option.option_text || `Alternativa ${option.option_letter}`"
+                                        @click="selectOption(activeQuestion, option)"
+                                    >{{ option.option_letter }}</button>
+                                </div>
+                                <button type="button" aria-label="Pergunta seguinte" :disabled="!hasNextQuestion"
+                                    @click="goToQuestion(activeQuestionIndex + 1)">›</button>
+                            </div>
                             <div v-if="pdfPageCount" class="pdf-sync-caption" :class="{ 'pdf-sync-warning': !pdfOverlayReady }">
                                 <i :class="pdfOverlayReady ? 'bi bi-link-45deg' : 'bi bi-info-circle'"></i>
                                 {{ pdfOverlayMessage }}
@@ -269,6 +301,8 @@
                                         :key="question.id"
                                         type="button"
                                         class="question-number"
+                                        :aria-current="activeQuestionIndex === index ? 'step' : undefined"
+                                        :aria-label="'Questão ' + displayQuestionNumber(index) + (isQuestionAnswered(question.id) ? ', respondida' : '')"
                                         :class="{ answered: isQuestionAnswered(question.id), current: activeQuestionIndex === index }"
                                         :title="`Questão ${displayQuestionNumber(index)}`"
                                         @click="goToQuestion(index)"
@@ -360,6 +394,7 @@
                                 ><i class="bi bi-chevron-right"></i></button>
                             </header>
                             <div
+                                v-if="!pdfPageCount"
                                 class="answer-letter-row"
                                 role="group"
                                 :aria-label="`Resposta da questão ${displayQuestionNumber(activeQuestionIndex)}`"
@@ -569,6 +604,7 @@ import {
     onMounted,
     onBeforeUnmount
 } from "vue";
+import { usableWidth, pageWidth, pixelDensity, savePosition, restorePosition } from "../../utils/screenFit.js";
 
 import {
     useRoute,
@@ -681,6 +717,14 @@ const submitting = ref(false);
 const submitted = ref(false);
 let timerInterval = null;
 const pdfCanvasRefs = new Map();
+const pdfZoom = ref(1);
+let restoredTop = null;
+const changePdfZoom = (value) => {
+    const next = Math.min(2.5, Math.max(1, value));
+    if (next === pdfZoom.value) return;
+    pdfZoom.value = next;
+    schedulePdfRerender();
+};
 let pdfLoadingTask = null;
 let pdfDocumentInstance = null;
 let pdfAlternativeGroupsByPage = null;
@@ -882,6 +926,11 @@ const loadExamDocument =
 
         documentLoading.value = true;
         documentError.value = "";
+        pdfResizeObserver?.disconnect();
+        clearTimeout(pdfResizeTimer);
+        restoredTop = null;
+        pdfZoom.value = 1;
+        activePdfPage.value = 1;
         pdfPageCount.value = 0;
         pdfDocumentInstance = null;
 
@@ -1041,7 +1090,9 @@ const renderPdfPages = async () => {
     pdfRenderActive = true;
     try {
         const container = pdfViewportRef.value;
-        const width = Math.max(320, container.clientWidth - 24);
+        const available = usableWidth(container);
+        if (!available) return;
+        const width = pageWidth(available, pdfZoom.value);
         const pageData = [];
 
         // Detecta as alternativas uma única vez por documento, usando escala 1.
@@ -1118,16 +1169,19 @@ const renderPdfPages = async () => {
             page.targets = placed[index]?.targets || [];
         });
 
+        const previousPosition = savePosition(container);
         pdfPages.value = pageData;
         await nextTick();
 
-        const outputScale = Math.min(window.devicePixelRatio || 1, 2);
+        restorePosition(container, previousPosition);
+        if (previousPosition) restoredTop = container.scrollTop;
         for (const pageDataItem of pageData) {
             const canvas = pdfCanvasRefs.get(pageDataItem.number);
             if (!canvas) continue;
 
-            canvas.width = Math.floor(pageDataItem.width * outputScale);
-            canvas.height = Math.floor(pageDataItem.height * outputScale);
+            const outputScale = pixelDensity(pageDataItem.width, pageDataItem.height, window.devicePixelRatio);
+            canvas.width = Math.ceil(pageDataItem.width * outputScale);
+            canvas.height = Math.ceil(pageDataItem.height * outputScale);
             canvas.style.width = `${pageDataItem.width}px`;
             canvas.style.height = `${pageDataItem.height}px`;
 
@@ -1138,8 +1192,6 @@ const renderPdfPages = async () => {
                 transform: outputScale === 1 ? null : [outputScale, 0, 0, outputScale, 0, 0]
             }).promise;
         }
-
-        activePdfPage.value = 1;
     } catch (err) {
         console.error("Erro ao desenhar as páginas do PDF:", err);
         documentError.value = "Não foi possível desenhar este PDF no painel.";
@@ -1397,8 +1449,9 @@ const scrollPdfToQuestion = (index) => {
 
     activePdfPage.value = target.pageNumber;
     container.scrollTo({
-        top: pageElement.offsetTop + target.y - 90,
-        behavior: "smooth"
+        top: pageElement.offsetTop + target.y - Math.min(90, container.clientHeight * .25),
+        left: Math.max(0, target.x - 20),
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"
     });
 };
 
@@ -1407,6 +1460,8 @@ const handlePdfScroll = () => {
     const container = pdfViewportRef.value;
     if (!container || !pdfOverlayTargets.value.length) return;
 
+    if (restoredTop !== null && Math.abs(container.scrollTop - restoredTop) < 1) return;
+    restoredTop = null;
     const anchor = container.scrollTop + Math.min(150, container.clientHeight * 0.28);
     const visiblePage = pdfPages.value
         .map(page => ({
@@ -1653,9 +1708,13 @@ const initialize =
 // LIFECYCLE
 // ======================================================
 
-onMounted(initialize);
+onMounted(() => {
+    window.addEventListener("resize", schedulePdfRerender);
+    initialize();
+});
 
 onBeforeUnmount(() => {
+    window.removeEventListener("resize", schedulePdfRerender);
     stopTimer();
     pdfResizeObserver?.disconnect();
     clearTimeout(pdfResizeTimer);

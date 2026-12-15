@@ -8,6 +8,13 @@ const router = useRouter();
 const route = useRoute();
 const authStore = useClientAuthStore();
 const profileMenuOpen = ref(false);
+const screenMenu = ref(false);
+const screenToggle = ref(null);
+const dismissScreenMenu = () => {
+    if (screenMenu.value) screenToggle.value?.focus();
+    screenMenu.value = false;
+    profileMenuOpen.value = false;
+};
 const activeSection = ref("");
 const clientName = computed(() => authStore.client?.name || "Aluno");
 const active = (routeName) => route.name === routeName;
@@ -49,6 +56,7 @@ const openSubjects = async () => {
 };
 
 const toggleProfileMenu = () => {
+    screenMenu.value = false;
     profileMenuOpen.value = !profileMenuOpen.value;
 };
 
@@ -57,6 +65,7 @@ const closeProfileMenu = () => {
 };
 
 const handleClickOutside = (event) => {
+    if (!event.target.closest(".mz-menu-toggle, .client-header-mobile-nav")) screenMenu.value = false;
     if (!event.target.closest(".client-header-profile")) closeProfileMenu();
 };
 
@@ -83,7 +92,7 @@ onBeforeUnmount(() => document.removeEventListener("click", handleClickOutside))
 </script>
 
 <template>
-    <header class="client-header">
+    <header class="client-header" @keydown.esc="dismissScreenMenu">
         <div class="client-header-main">
             <div class="client-header-main-inner">
                 <RouterLink :to="{ name: 'ClientDashboard' }" class="client-brand">
@@ -115,11 +124,17 @@ onBeforeUnmount(() => document.removeEventListener("click", handleClickOutside))
                 </nav>
 
                 <div class="client-header-actions">
+                    <button type="button" ref="screenToggle" class="mz-menu-toggle"
+                        :aria-expanded="screenMenu" aria-controls="mz-student-nav"
+                        @click="closeProfileMenu(); screenMenu = !screenMenu">
+                        <i class="bi" :class="screenMenu ? 'bi-x-lg' : 'bi-list'" aria-hidden="true"></i>
+                        <span>Menu</span>
+                    </button>
                     <button class="client-notification" type="button" title="Notificações" aria-label="Notificações">
                         <i class="bi bi-bell"></i>
                     </button>
                     <div class="client-header-profile">
-                        <button class="client-profile-button" type="button" @click.stop="toggleProfileMenu">
+                        <button class="client-profile-button" aria-label="Minha conta" :aria-expanded="profileMenuOpen" type="button" @click.stop="toggleProfileMenu">
                             <span class="client-avatar"><i class="bi bi-person-fill"></i></span>
                             <span class="client-profile-copy"><strong>{{ clientName }}</strong><small>Minha conta</small></span>
                             <i class="bi" :class="profileMenuOpen ? 'bi-chevron-up' : 'bi-chevron-down'"></i>
@@ -137,7 +152,8 @@ onBeforeUnmount(() => document.removeEventListener("click", handleClickOutside))
             </div>
         </div>
 
-        <nav class="client-header-mobile-nav" aria-label="Navegação do estudante">
+        <nav class="client-header-mobile-nav" id="mz-student-nav" aria-label="Navegação do estudante"
+            :class="{ 'mz-open': screenMenu }" @click="screenMenu = false">
             <button class="client-nav-link" @click="scrollToTop"><i class="bi bi-house-door-fill"></i><span>Início</span></button>
             <button class="client-nav-link" @click="scrollToSection('courses-section')"><i class="bi bi-bank"></i><span>Universidades</span></button>
             <button class="client-nav-link" @click="openSubjects"><i class="bi bi-book"></i><span>Disciplinas</span></button>

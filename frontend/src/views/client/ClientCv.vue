@@ -1,4 +1,5 @@
 <script setup>
+import { vFitPaper } from "../../utils/screenFit.js";
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
 import api from "../../services/api.js";
@@ -629,9 +630,11 @@ onMounted(load);
                                 </button>
                             </div>
 
-                            <div class="preview-scroll">
-                                <div id="cv-print-root">
-                                    <CvPreview :data="data" :template="template" />
+                            <div v-fit-paper class="preview-scroll">
+                                <div class="mz-paper-frame">
+                                    <div id="cv-print-root">
+                                        <CvPreview :data="data" :template="template" />
+                                    </div>
                                 </div>
                             </div>
                         </aside>

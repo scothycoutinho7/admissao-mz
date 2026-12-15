@@ -1,4 +1,11 @@
 <script setup>
+import { ref } from "vue";
+const shortcuts = ref(false);
+const shortcutToggle = ref(null);
+function dismissShortcuts() {
+    if (shortcuts.value) shortcutToggle.value?.focus();
+    shortcuts.value = false;
+}
 import { useRoute, useRouter } from "vue-router";
 
 defineProps({
@@ -39,8 +46,14 @@ const handleClick = (item) => {
 </script>
 
 <template>
-    <aside class="student-sidebar">
-        <nav class="sidebar-nav" aria-label="Navegação da área do estudante">
+    <aside class="student-sidebar" @keydown.esc="dismissShortcuts">
+        <button class="mz-shortcuts" type="button" ref="shortcutToggle" :aria-expanded="shortcuts"
+            aria-controls="mz-study-nav" @click="shortcuts = !shortcuts">
+            <i class="bi bi-grid" aria-hidden="true"></i>
+            {{ shortcuts ? "Fechar atalhos" : "Atalhos de estudo" }}
+            <i class="bi" :class="shortcuts ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i>
+        </button>
+        <nav class="sidebar-nav" id="mz-study-nav" :class="{ 'mz-open': shortcuts }" aria-label="Navegação da área do estudante">
             <button
                 v-for="item in items"
                 :key="item.key"
@@ -48,7 +61,7 @@ const handleClick = (item) => {
                 class="sidebar-item"
                 :class="{ active: active === item.key }"
                 :aria-current="active === item.key ? 'page' : undefined"
-                @click="handleClick(item)"
+                @click="shortcuts = false; handleClick(item)"
             >
                 <i class="bi" :class="item.icon"></i>
                 <span>{{ item.label }}</span>
