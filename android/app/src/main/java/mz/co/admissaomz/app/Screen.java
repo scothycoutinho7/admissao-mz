@@ -118,12 +118,15 @@ abstract class Screen extends Activity {
         return b;
     }
     LinearLayout bar(String title, Runnable back) {
+        return bar(label(title, 18, NAVY, true), back);
+    }
+    LinearLayout bar(TextView title, Runnable back) {
         LinearLayout line = row();
         line.setBackgroundColor(WHITE);
         pad(line, 6, 4);
         line.addView(action(R.drawable.ic_back, "Voltar", back), dp(48), dp(48));
         gap(line, 4);
-        flex(line, label(title, 18, NAVY, true));
+        flex(line, title);
         return line;
     }
 }

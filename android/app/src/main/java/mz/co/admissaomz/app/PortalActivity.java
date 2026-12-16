@@ -6,11 +6,16 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import org.json.JSONObject;
 
 /** The only screen that needs a connection. Credentials stay in the first-party website. */
 public final class PortalActivity extends Screen {
@@ -19,6 +24,8 @@ public final class PortalActivity extends Screen {
     private FrameLayout viewport;
     private LinearLayout error;
     private TextView message;
+    private TextView heading;
+    private String layoutScript;
     private Portal section;
     private String retry;
     private boolean loginSeen;
@@ -30,9 +37,12 @@ public final class PortalActivity extends Screen {
         if (index < 0 || index >= Portal.values().length) { finish(); return; }
         section = Portal.values()[index];
         retry = section.url;
-        LinearLayout title = bar(section.label, this::back);
+        heading = label(section.label, 18, NAVY, true);
+        heading.setMaxLines(2);
+        heading.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout title = bar(heading, this::back);
         title.addView(action(R.drawable.ic_globe, "Abrir esta secção no navegador",
-                () -> external(Uri.parse(section.url))), dp(48), dp(48));
+                this::openSection), dp(48), dp(48));
         title.addView(action(R.drawable.ic_home, "Voltar ao início da aplicação", this::leave), dp(48), dp(48));
         add(root, title);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -49,13 +59,46 @@ public final class PortalActivity extends Screen {
         gap(error, 20);
         add(error, button("Tentar de novo", true, this::connect));
         gap(error, 10);
-        add(error, button("Abrir no navegador", false, () -> external(Uri.parse(section.url))));
+        add(error, button("Abrir no navegador", false, this::openSection));
         gap(error, 10);
         add(error, button("Voltar à aplicação", false, this::finish));
         ScrollView container = new ScrollView(this);
         container.addView(error);
         viewport.addView(container);
         connect();
+    }
+
+    private void openSection() {
+        String address = web == null ? null : web.getUrl();
+        String path = Portal.path(address);
+        // Keep login redirects, attempts and arbitrary query strings inside the portal.
+        if (path != null && path.startsWith("/client/") && !path.startsWith("/client/exam/")) {
+            address = path.equals("/client/exams") && section.heading(address).equals(Portal.MOCK.label)
+                    ? Portal.MOCK.url : Portal.ORIGIN + path;
+        } else address = section.url;
+        external(Uri.parse(address));
+    }
+
+    private String asset(String name) throws IOException {
+        try (InputStream in = getAssets().open(name); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            return out.toString("UTF-8");
+        }
+    }
+
+    private void arrange(WebView page) {
+        if (page != web || failed || isFinishing() || isDestroyed() || Portal.path(page.getUrl()) == null) return;
+        heading.setText(section.heading(page.getUrl()));
+        if (layoutScript == null) {
+            try {
+                layoutScript = asset("portal.js") + "(" + JSONObject.quote(asset("portal.css")) + ");";
+            } catch (IOException missingAsset) {
+                return; // The original portal remains usable when an asset is unavailable.
+            }
+        }
+        page.evaluateJavascript(layoutScript, null);
     }
 
     @SuppressWarnings("deprecation")
@@ -74,6 +117,8 @@ public final class PortalActivity extends Screen {
                 s.setDomStorageEnabled(true);
                 s.setJavaScriptCanOpenWindowsAutomatically(false);
                 s.setSupportMultipleWindows(false);
+                s.setUseWideViewPort(true);
+                s.setLoadWithOverviewMode(false);
                 s.setBuiltInZoomControls(true);
                 s.setDisplayZoomControls(false);
                 CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
@@ -140,10 +185,15 @@ public final class PortalActivity extends Screen {
                 return;
             }
             retry = url;
+            heading.setText(section.heading(url));
         }
+
+        @Override public void onPageCommitVisible(WebView page, String url) { arrange(page); }
+        @Override public void onPageFinished(WebView page, String url) { arrange(page); }
 
         @Override public void doUpdateVisitedHistory(WebView page, String url, boolean reload) {
             String path = Portal.path(url);
+            if (path != null && page == web) heading.setText(section.heading(url));
             if ("/login".equals(path)) loginSeen = true;
             if (loginSeen && section.resumeAfterLogin() && "/client/dashboard".equals(path)) {
                 loginSeen = false;

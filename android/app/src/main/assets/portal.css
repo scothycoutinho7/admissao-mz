@@ -1,0 +1,244 @@
+/* Only the online student area in the Android app. Leave printing and the PDF reader alone. */
+.mz-app-toggle { display: none; }
+
+@media screen and (max-width: 1130px) {
+    #app .client-header-main-inner {
+        grid-template-columns: minmax(0, 1fr) auto;
+        min-height: 56px;
+        padding: 0 12px;
+        gap: 8px;
+    }
+    #app .client-header .client-brand { min-width: 0; }
+    #app .client-header .client-brand-logo { max-width: 100%; height: 48px; width: 110px; }
+    #app .client-header .client-header-actions { gap: 6px; }
+    #app .client-header .client-notification { height: 44px; width: 44px; }
+    #app .client-header .client-profile-button { min-height: 44px; min-width: 44px; }
+    #app .client-header .client-profile-menu { max-width: calc(100vw - 24px); }
+    #app .client-header .mz-app-toggle,
+    #app .student-sidebar .mz-app-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        color: #164761;
+        background: #edf4f8;
+        min-height: 44px;
+        padding: 8px 12px;
+        border: 0;
+        border-radius: 12px;
+        font: 700 .88rem/1.25 system-ui, sans-serif;
+    }
+    #app .mz-app-toggle i { font-size: 1.1rem; line-height: 1; }
+    #app .mz-app-toggle:focus-visible { outline: 2px solid #147484; }
+    #app .client-header .mz-app-toggle[aria-expanded="true"] { color: white; background: #173653; }
+    #app .client-header .client-header-mobile-nav.mz-app-links { display: none; }
+    #app .client-header .client-header-mobile-nav.mz-app-links.mz-app-open {
+        display: grid;
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        gap: 5px;
+        padding: 10px 12px 14px;
+        background: white;
+        border-top: 1px solid #e0e9ee;
+        border-radius: 0 0 16px 16px;
+        box-shadow: 0 12px 22px #132e4524;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px),1fr));
+        max-height: calc(100vh - 66px);
+        max-height: calc(100dvh - 66px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    #app .client-header .mz-app-links .client-nav-link,
+    #app .student-sidebar .mz-app-links .sidebar-item {
+        background: #f3f7fa;
+        border-radius: 10px;
+        min-width: 0;
+        width: 100%;
+        min-height: 46px;
+        gap: 7px;
+        text-align: left;
+        overflow-wrap: break-word;
+        white-space: normal;
+        color: #204866;
+        padding: 9px;
+        font-size: .85rem;
+        line-height: 1.32;
+    }
+    #app .client-header .mz-app-links .client-nav-link.active,
+    #app .client-header .mz-app-links .client-nav-link.router-link-exact-active,
+    #app .student-sidebar .mz-app-links .sidebar-item.active {
+        background: #173653;
+        color: white;
+        box-shadow: none;
+    }
+    #app .client-header .mz-app-links .client-nav-link.active i,
+    #app .client-header .mz-app-links .client-nav-link.router-link-exact-active i { color: white; }
+}
+
+/* The mobile sidebar already takes a full row. Its siblings must sit underneath. */
+@media screen and (max-width: 992px) {
+    #app .dashboard-layout,
+    #app .frequent-page > .layout,
+    #app .assistant-page > .layout {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        width: 100%;
+        min-width: 0;
+    }
+    #app .dashboard-layout > main,
+    #app .frequent-page > .layout > .content,
+    #app .assistant-page > .layout > .content,
+    #app .student-sidebar {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        flex: 0 0 auto;
+    }
+    #app .student-sidebar {
+        position: static;
+        display: block;
+        height: auto;
+        padding: 0 12px;
+        border: 0;
+        border-bottom: 1px solid #dee8ed;
+        overflow-x: auto;
+    }
+    #app .student-sidebar .mz-app-toggle {
+        width: 100%;
+        justify-content: flex-start;
+        background: transparent;
+        color: #23516b;
+        font-size: .86rem;
+        padding: 8px 4px;
+    }
+    #app .student-sidebar .mz-app-toggle::after {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border: solid currentColor;
+        border-width: 0 2px 2px 0;
+        transform: rotate(45deg);
+        margin: -4px 6px 0 auto;
+    }
+    #app .student-sidebar .mz-app-toggle[aria-expanded="true"]::after { transform: rotate(225deg); margin-top: 3px; }
+    #app .student-sidebar .sidebar-nav.mz-app-links { display: none; }
+    #app .student-sidebar .sidebar-nav.mz-app-links.mz-app-open {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px),1fr));
+        gap: 5px;
+        padding-bottom: 12px;
+    }
+    #app .client-dashboard .explore-content { padding: 14px 14px 32px; }
+    #app .explore-content .explore-hero { flex-direction: column; align-items: stretch; gap: 16px; padding: 20px; }
+    #app .explore-content .hero-copy, #app .explore-content .solved-banner-copy,
+    #app .explore-content .section-heading > div { min-width: 0; overflow-wrap: anywhere; }
+    #app .explore-content .explore-hero h1 { font-size: 1.4rem; line-height: 1.2; }
+    #app .explore-content .explore-hero p { font-size: .9rem; line-height: 1.46; }
+    #app .explore-content .hero-actions { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+    #app .explore-content .btn-hero,
+    #app .explore-content .solved-banner-action { min-height: 44px; justify-content: center; white-space: normal; font-size: .85rem; }
+    #app .explore-content .hero-date {
+        white-space: normal;
+        flex-flow: row wrap;
+        align-items: center;
+        gap: 4px 8px;
+        border-width: 1px 0 0;
+        border-radius: 0;
+        padding: 12px 0 0;
+        background: transparent;
+    }
+    #app .explore-content .hero-date small { color: #d4ecee; font-size: .76rem; }
+    #app .explore-content .hero-date span { text-transform: none; }
+    #app .explore-content .hero-date span::first-letter { text-transform: uppercase; }
+    #app .explore-content .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    #app .explore-content .stat-tile { gap: 8px; min-width: 0; padding: 12px; }
+    #app .explore-content .stat-tile small { display: block; margin-top: 3px; font-size: .74rem; color: #4f697e; }
+    #app .explore-content .stat-tile > div { min-width: 0; overflow-wrap: anywhere; }
+    #app .explore-content .explore-search,
+    #app .explore-content .explore-search input { min-width: 0; max-width: 100%; }
+    #app .explore-content .explore-search { min-height: 44px; flex: 1 1 240px; }
+    #app .explore-content .explore-search input { width: 100%; font-size: .92rem; background: transparent; }
+    #app .explore-content .explore-tabs button, #app .explore-content .card-action { min-height: 44px; }
+    #app .explore-content .university-card { width: 100%; max-width: 100%; }
+    #app .explore-content .university-metrics { flex-wrap: wrap; }
+    #app .explore-content .section-heading { flex-wrap: wrap; align-items: center; gap: 6px; }
+    #app .explore-content .section-heading p { font-size: .83rem; color: #536d7c; }
+    #app .explore-content .section-heading > span { font-size: .8rem; color: #45667c; }
+    #app .explore-content [id], #app .explore-content .explore-toolbar { scroll-margin-top: 66px; }
+}
+@media screen and (min-width: 993px) {
+    #app .student-sidebar .mz-app-toggle { display: none; }
+}
+@media screen and (max-width: 575px) {
+    #app .results-content .stats-grid, #app .solved-content .stats-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    #app .results-content .stat-tile, #app .solved-content .stat-card {
+        min-width: 0;
+        padding: 12px 9px;
+        gap: 8px;
+        overflow-wrap: anywhere;
+    }
+    #app .results-content .stat-tile small, #app .solved-content .stat-card small {
+        display: block; margin-top: 4px; line-height: 1.35;
+    }
+    #app .solved-content .discipline-grid { grid-template-columns: minmax(0,1fr); }
+    #app .solved-content .discipline-card,
+    #app .solved-content .discipline-title,
+    #app .solved-content .discipline-head { min-width: 0; overflow-wrap: anywhere; }
+    #app .explore-content .hero-actions .btn-hero { flex: 1 1 175px; padding: 10px 8px; }
+    #app .explore-content .solved-banner { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 12px; padding: 16px; }
+    #app .explore-content .solved-banner-icon { width: 36px; height: 36px; }
+    #app .explore-content .solved-banner-action { grid-column: 1 / -1; width: 100%; }
+    #app .explore-content .solved-banner-copy p { font-size: .84rem; line-height: 1.4; }
+    #app .explore-content .explore-tabs {
+        width: 100%;
+        display: grid;
+        gap: 4px;
+        grid-template-columns: repeat(3,minmax(0,1fr));
+    }
+    #app .explore-content .explore-tabs button {
+        flex-direction: column;
+        justify-content: center;
+        padding: 8px 2px;
+        font-size: .76rem;
+        gap: 5px;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    #app .explore-content .explore-tabs button i { font-size: 1rem; line-height: 1.1; }
+    #app .explore-content .explore-tabs button span { font-size: .74rem; }
+    #app .client-exams-page .exam-toolbar .panel-switch { width: 100%; grid-template-columns: 1.24fr 1fr .85fr; }
+    #app .client-exams-page .panel-switch button {
+        flex-direction: column;
+        padding: 6px 2px;
+        text-align: center;
+        gap: 5px;
+        justify-content: space-between;
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    #app .client-exams-page .client-exams-content { padding: 14px 12px 32px; }
+    #app .client-exams-page .exam-finder { padding-left: 10px; gap: 8px; }
+    #app .client-exams-page .exam-finder input::placeholder { font-size: .85rem; }
+}
+@media screen and (max-width: 360px) {
+    #app .client-header .client-header-actions { gap: 2px; }
+    #app .client-header .mz-app-toggle { padding: 8px; gap: 4px; }
+    #app .client-dashboard .explore-content { padding: 10px 10px 28px; }
+    #app .explore-content .stat-tile { padding: 10px 7px; gap: 6px; }
+    #app .explore-content .stat-icon { width: 28px; height: 30px; }
+    #app .explore-content .explore-tabs button { font-size: .7rem; }
+    #app .results-content .stat-tile, #app .solved-content .stat-card { gap: 6px; padding: 10px 7px; }
+    #app .results-content .stat-icon, #app .solved-content .stat-icon { width: 26px; height: 30px; }
+    #app .explore-content .explore-toolbar { padding: 8px; }
+}
+@media screen and (max-width: 310px) {
+    #app .explore-content .stats-grid,
+    #app .explore-content .explore-tabs,
+    #app .client-exams-page .exam-toolbar .panel-switch { grid-template-columns: minmax(0,1fr); }
+    #app .explore-content .explore-tabs button { flex-direction: row; padding: 10px; font-size: .8rem; }
+}

@@ -1,6 +1,12 @@
 # Admissão MZ para Android
 
-Primeira versão de teste para estudantes. O início, o treino e o progresso são ecrãs nativos em Java. A aplicação só cria o leitor de páginas Web quando se abre a área online. Não há bibliotecas externas de execução, publicidade ou serviços a correr em segundo plano.
+Versão 0.2 de teste para estudantes. O início, o treino e o progresso são ecrãs nativos em Java. A aplicação só cria o leitor de páginas Web quando se abre a área online. Não há bibliotecas externas de execução, publicidade ou serviços a correr em segundo plano.
+
+## Organização no telefone
+
+- Na área online, abra **Menu → Universidades** para pesquisar e consultar os cartões. O botão **Atalhos de estudo** abre as ferramentas da área do estudante nas páginas que têm barra lateral.
+- Até 992 píxeis de largura, a barra de atalhos fica acima do conteúdo. A disposição adapta-se ao rodar o ecrã. As folhas dos exames mantêm a ampliação.
+- A versão de teste **Admissão MZ 0.2** pode ficar instalada ao lado da 0.1. Mantenha a anterior para conservar os treinos locais. A nova instalação tem o seu próprio histórico de treino. Para consultar os resultados online, volte a entrar com a conta habitual.
 
 ## Utilização
 
@@ -24,7 +30,7 @@ Abra a pasta `android` no Android Studio. A configuração utiliza o JDK 17 ou 2
 gradle :app:assembleDebug
 ```
 
-O APK de desenvolvimento fica em `app/build/outputs/apk/debug/app-debug.apk`. A variante de teste usa o identificador `mz.co.admissaomz.app.teste` e a versão 0.1.0. O mínimo configurado é Android 7. O leitor do portal deve estar actualizado.
+O APK de desenvolvimento fica em `app/build/outputs/apk/debug/app-debug.apk`. A variante de teste usa o identificador `mz.co.admissaomz.app.previa` e a versão 0.2.0. O mínimo configurado é Android 7. O leitor do portal deve estar actualizado.
 
 Use uma chave local de teste. Para actualizar uma instalação, o novo APK precisa de ter o mesmo identificador e a mesma assinatura. Desinstalar elimina os treinos desse aparelho.
 
@@ -39,6 +45,12 @@ java -cp build/checks mz.co.admissaomz.app.Checks
 ```
 
 As verificações cobrem o formato das perguntas, a selecção aleatória, o cálculo da nota, a retoma, as repetições e os destinos permitidos. As perguntas estão em `app/src/main/assets/treino.txt`. Ao editar a lista, conserve os identificadores das perguntas existentes e a ordem das suas alíneas. Uma pergunta substituída deve receber um novo identificador.
+
+## Verificar a disposição do portal
+
+Os ficheiros `app/src/main/assets/portal.css` e `portal.js` adaptam a área online dentro da aplicação. O leitor usa estes recursos locais no domínio da Admissão MZ, mantém os botões originais do portal e reconhece os menus recolhíveis se o site já os oferecer.
+
+Com Node.js, Playwright e Chromium instalados para desenvolvimento, use `node checks/PortalLayout.cjs` na directoria `android`. Pode indicar um executável local na variável `CHROMIUM_PATH`. O teste reproduz a barra lateral e a grelha com dados de exemplo, sem ligação ao servidor. Verifica também a mudança de página e a abertura dos menus.
 
 ## Antes de distribuir
 

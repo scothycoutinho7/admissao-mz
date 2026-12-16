@@ -30,5 +30,32 @@ enum Portal {
         }
     }
 
+    String heading(String address) {
+        String path = path(address);
+        if (path == null) return label;
+        if (path.equals("/client/exams")) {
+            String query = URI.create(address).getRawQuery();
+            if (query != null && ("&" + query + "&").contains("&painel=simulados&")) return MOCK.label;
+            return EXAMS.label;
+        }
+        if (path.startsWith("/client/university/")) return SCHOOLS.label;
+        if (path.startsWith("/client/faculty/")) return "Cursos";
+        if (path.startsWith("/client/course/") || path.startsWith("/client/subject/")) return "Disciplinas";
+        if (path.startsWith("/client/exam/")) return path.endsWith("/result") ? RESULTS.label : "Prova";
+        switch (path) {
+            case "/client/dashboard": return "Área de estudo";
+            case "/client/cv": return "Currículo";
+            case "/client/profile": return "Meu perfil";
+            case "/client/subscription": return "Plano";
+            case "/client/exames-resolvidos": return "Exames resolvidos";
+            case "/client/perguntas-frequentes": return "Perguntas frequentes";
+            case "/client/assistente": return "Assistente";
+            case "/login": return "Entrar";
+            default:
+                for (Portal page : values()) if (path.equals(path(page.url))) return page.label;
+                return SITE.label;
+        }
+    }
+
     boolean resumeAfterLogin() { return this != ACCOUNT && url.startsWith(ORIGIN + "/client/"); }
 }

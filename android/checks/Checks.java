@@ -69,6 +69,14 @@ public final class Checks {
         require("/client/exams".equals(Portal.path(Portal.MOCK.url)));
         require("https://admissaomz.co.mz/client/exams?painel=simulados".equals(Portal.MOCK.url));
         require(Portal.STUDY.resumeAfterLogin() && !Portal.ACCOUNT.resumeAfterLogin());
+        require(Portal.EXAMS.heading(Portal.ACCOUNT.url).equals("Área de estudo"));
+        require(Portal.EXAMS.heading(Portal.ORIGIN + "/client/university/1").equals("Universidades"));
+        require(Portal.EXAMS.heading(Portal.MOCK.url).equals("Simulados"));
+        require(Portal.MOCK.heading(Portal.EXAMS.url).equals("Exames"));
+        require(Portal.EXAMS.heading(Portal.ORIGIN + "/client/exams?outro=painel=simulados").equals("Exames"));
+        require(Portal.ACCOUNT.heading(Portal.GRANTS.url).equals("Bolsas"));
+        require(Portal.EXAMS.heading(Portal.ORIGIN + "/client/exam/75/result").equals("Resultados"));
+        require(Portal.STUDY.heading("https://exemplo.org/client/dashboard").equals(Portal.STUDY.label));
         require("/".equals(Portal.path("https://www.admissaomz.co.mz:443/")));
         String[] untrusted = {null, "http://admissaomz.co.mz", "https://admissaomz.co.mz.exemplo.org/",
             "https://admissaomz.co.mz@exemplo.org", "https://outro@admissaomz.co.mz/",
